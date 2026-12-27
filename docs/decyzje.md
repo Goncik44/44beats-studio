@@ -70,3 +70,22 @@
 - Final: minor (deferred): a failed save of favourites is not reported
 - Final: minor (deferred): the window wiring in MainView has no tests
 - Na etap 5 (zapis projektu): kanał musi pamiętać pełną ścieżkę dźwięku, nie tylko nazwę.
+
+## Etap 4
+
+- Pattern ma 1 takt (16 kroków); wysokości -12..+12 półtonów wokół oryginału ("C5"); do 16 kanałów.
+- Nuta bez długości gra cały dźwięk (krok w racku i zwykły klik); z długością kończy się tam, gdzie nuta.
+- Slide jak w FL: przesuwa grający dźwięk, bez nowego uderzenia. Rolki: 2, 3 lub 4 uderzenia na krok.
+- Ruling: the five starting channels moved from Channels.h into src/model/ChannelList - saving the project (stage 5) needs them outside the window - cost if wrong: none.
+- Ruling: the roll keeps at least 240 px, so in the smallest window the rack shows five rows and scrolls to "+ Dodaj kanał" - cost if wrong: one scroll at 960x600 only.
+- Final: fixed (RED→GREEN, suite 574/574): a slide starting where a note ends hit again instead of sliding; removing a channel moved the selection to another one; a slide could not be added on a long note's own row; a shaky click cut a note short; the mouse wheel over a knob changed the volume instead of scrolling; the open piano roll did not follow the selection.
+- Final: Ruling: a slide bends every ringing voice of its channel, so a chord becomes one pitch - 808s are single notes - cost if wrong: melody chords cannot use slide.
+- Final: Ruling: no velocity, copy/paste, multi-select, undo, or longer patterns - not in the plan - cost if wrong: more clicking; undo is the one a beginner will miss first.
+- Final: Ruling: pitched-up sounds are not filtered against aliasing and dense rolls can clip - the mixer and limiter come in stage 6 - cost if wrong: slight harshness at high pitches.
+- Final: minor (deferred): the piano roll does not say when its channel has no sound
+- Final: minor (deferred): removing a channel deletes its notes without asking (the menu says so)
+- Final: minor (deferred): nothing shows notes above or below the visible rows, and dragging does not scroll
+- Final: minor (deferred): a note given a length cannot be set back to "whole sound" except by erasing and clicking again
+- Final: minor (deferred): the window wiring for adding, removing and late loads has no tests
+- Na etap 5: `ChannelList` musi umieć odtworzyć zapisaną listę kanałów; `playTick` ma dostawać numer patternu jako parametr (playlista gra kilka naraz); piano roll ma pamiętać pattern od naciśnięcia myszy.
+

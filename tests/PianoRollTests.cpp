@@ -132,6 +132,53 @@ struct PianoRollTests : juce::UnitTest
             expectEquals (notesIn (engine, slot), 1);
         }
 
+        beginTest ("the slide tool adds a slide on the body of a long note");
+        {
+            clear();
+            engine.setNote (0, slot, 0, 0, { 8 });
+            grid.setTool (NoteType::slide);
+            click (at (6, 0));
+            expectEquals (notesIn (engine, slot), 2);
+            expect (engine.getNote (0, slot, 6, 0).has_value()
+                    && engine.getNote (0, slot, 6, 0)->type == NoteType::slide);
+            expectEquals (length (0, 0), 8);
+
+            grid.press (at (0, 0), false);                    // its first step still grabs the note
+            grid.drag (at (0, 3));
+            grid.release();
+            expectEquals (length (0, 3), 8);
+
+            const auto end = grid.cellBounds (7, 3);
+            grid.press ({ end.getRight() - 3, end.getCentreY() }, false);      // its edge still resizes
+            grid.drag (at (9, 3));
+            grid.release();
+            expectEquals (length (0, 3), 10);
+            grid.setTool (NoteType::normal);
+        }
+
+        beginTest ("a shaky click changes nothing");
+        {
+            clear();
+            engine.setNote (0, slot, 0, 0, {});
+            const auto cell = grid.cellBounds (0, 0);
+            grid.press ({ cell.getRight() - 2, cell.getCentreY() }, false);
+            grid.drag ({ cell.getRight() + 1, cell.getCentreY() });
+            grid.release();
+            expectEquals (length (0, 0), 0);
+
+            const auto other = grid.cellBounds (4, 0);
+            grid.press ({ other.getRight() - 1, other.getCentreY() }, false);
+            grid.drag ({ other.getRight() + 1, other.getCentreY() });
+            grid.release();
+            expectEquals (length (4, 0), 0);
+
+            grid.press (at (0, 0), false);
+            grid.drag (at (0, 0).translated (1, 2));
+            grid.release();
+            expectEquals (length (0, 0), 0);
+            expectEquals (notesIn (engine, slot), 2);
+        }
+
         beginTest ("a key plays its pitch without writing a note");
         {
             clear();

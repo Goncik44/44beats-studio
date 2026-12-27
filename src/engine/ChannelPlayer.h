@@ -23,6 +23,7 @@ public:
         for at least gateTicks. False when there is nothing to bend. */
     bool slide (double semitones, int gateTicks, int numSamples) noexcept;
 
+    void hold (int gateTicks) noexcept;                    // notes about to end go on this long
     void tick() noexcept;                                  // one clock tick has passed
     void fadePreviews() noexcept;
 

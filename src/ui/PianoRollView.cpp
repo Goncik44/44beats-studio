@@ -6,6 +6,7 @@ namespace
 {
     constexpr int numPitches = Engine::maxPitch - Engine::minPitch + 1;
     constexpr int resizeZone = 8;
+    constexpr int dragStart = 4;                 // smaller movements are a shaky click
     constexpr int headerHeight = 36;
 
     bool isBlackKey (int pitch)
@@ -114,7 +115,8 @@ void PianoGrid::eraseAt (juce::Point<int> point)
 void PianoGrid::press (juce::Point<int> point, bool erase)
 {
     mode = Mode::none;
-    last = point;
+    last = pressedAt = point;
+    moved = false;
 
     if (point.x >= 0 && point.x < keysWidth)
     {
@@ -136,11 +138,23 @@ void PianoGrid::press (juce::Point<int> point, bool erase)
 
     Note note;
 
-    if (findNote (point, held, note))
+    Position found;
+
+    if (findNote (point, found, note))
     {
-        mode = isResizeEdge (point, held, note) ? Mode::resize : Mode::move;
-        grabbedAt = stepAt (point.x) - held.step;
-        return;
+        const bool edge = isResizeEdge (point, found, note);
+
+        // The slide tool puts a slide further along a note's own row instead of grabbing it.
+        const bool slideOnTop = tool == NoteType::slide && note.type != NoteType::slide
+                                && ! edge && stepAt (point.x) > found.step;
+
+        if (! slideOnTop)
+        {
+            held = found;
+            mode = edge ? Mode::resize : Mode::move;
+            grabbedAt = stepAt (point.x) - held.step;
+            return;
+        }
     }
 
     held = { stepAt (point.x), pitchAt (point.y) };
@@ -167,6 +181,11 @@ void PianoGrid::drag (juce::Point<int> point)
         last = point;
         return;
     }
+
+    moved = moved || point.getDistanceFrom (pressedAt) >= dragStart;
+
+    if (! moved)
+        return;
 
     const int pattern = engine.getPattern();
     const auto current = engine.getNote (pattern, slot, held.step, held.pitch);

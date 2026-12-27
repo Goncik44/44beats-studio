@@ -264,6 +264,38 @@ struct RackChannelTests : juce::UnitTest
             expectEquals (rack.selectedChannel(), 3);
         }
 
+        beginTest ("removing a channel above the selected one keeps the same channel selected");
+        {
+            Engine engine;
+            ChannelList channels (engine);
+            RackView rack (engine, channels);
+            rack.select (3);                                     // 808
+            channels.remove (0);
+            rack.rebuild();
+            expectEquals (channels[rack.selectedChannel()].name, juce::String ("808"));
+
+            channels.add();                                      // takes the free first slot
+            rack.rebuild();
+            expectEquals (channels[rack.selectedChannel()].name, juce::String ("808"));
+        }
+
+        beginTest ("the mouse wheel over a volume knob is left for scrolling");
+        {
+            Engine engine;
+            ChannelList channels (engine);
+            RackView rack (engine, channels);
+            int knobs = 0;
+
+            for (auto* child : rack.getChildren())
+                if (auto* knob = dynamic_cast<juce::Slider*> (child))
+                {
+                    ++knobs;
+                    expect (! knob->isScrollWheelEnabled());
+                }
+
+            expectEquals (knobs, 5);
+        }
+
         beginTest ("putting or removing a step is announced, so the piano roll can follow");
         {
             Engine engine;

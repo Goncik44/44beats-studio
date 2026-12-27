@@ -102,6 +102,7 @@ void RackView::rebuild()
 
         row.volume = std::make_unique<juce::Slider> (juce::Slider::RotaryVerticalDrag, juce::Slider::NoTextBox);
         row.volume->setRange (0.0, 100.0, 1.0);
+        row.volume->setScrollWheelEnabled (false);       // the wheel scrolls the rack
         row.volume->setDoubleClickReturnValue (true, strip.defaultVolume);
         row.volume->setColour (juce::Slider::rotarySliderFillColourId, juce::Colour (strip.colour));
         row.volume->setColour (juce::Slider::rotarySliderOutlineColourId, colours::background);
@@ -119,7 +120,8 @@ void RackView::rebuild()
         }
     }
 
-    selected = juce::jlimit (0, list.size() - 1, selected);
+    const int same = list.indexOfSlot (selectedSlot);
+    select (same >= 0 ? same : selected);                // a removed one leaves its neighbour
     addButton.setEnabled (list.size() < Engine::maxChannels);
     resized();
     syncControls();
@@ -128,6 +130,7 @@ void RackView::rebuild()
 void RackView::select (int index)
 {
     selected = juce::jlimit (0, list.size() - 1, index);
+    selectedSlot = list[selected].slot;
     repaint();
 }
 
@@ -309,7 +312,7 @@ void RackView::itemDropped (const SourceDetails& details)
         return;
 
     if (row < list.size())
-        selected = row;
+        select (row);
 
     if (onFileDropped != nullptr)
         onFileDropped (row, juce::File (details.description.toString()));

@@ -526,6 +526,33 @@ struct EngineTests : juce::UnitTest
             expectEquals (out.getMagnitude (24300, 5700), 0.0f);
         }
 
+        beginTest ("a slide right where a note ends bends it instead of hitting again");
+        {
+            for (const bool cuts : { false, true })
+            {
+                Bench bench (makeRamp (96000));
+                bench.engine.setCutsItself (0, cuts);
+                bench.engine.setNote (0, 0, 0, 0, { 4 });
+                bench.engine.setNote (0, 0, 4, 12, { 2, NoteType::slide });       // starts as the note ends
+                const auto out = bench.play (40000);
+
+                expect (out.getSample (0, 24600) > 0.1f);                          // still far into the sound
+                float last = 0.0f;
+                expectLessThan (biggestStep (out, last), 0.001f);
+                expectEquals (out.getMagnitude (36500, 3500), 0.0f);              // ends with the slide
+            }
+        }
+
+        beginTest ("a slide placed with a new note does not keep the one that just ended");
+        {
+            Bench bench (makeSwell (5 * 48000, 0.2f));
+            bench.engine.setNote (0, 0, 0, 0, { 4 });
+            bench.engine.setNote (0, 0, 4, 0, { 2 });
+            bench.engine.setNote (0, 0, 4, 5, { 2, NoteType::slide });
+            const auto out = bench.play (36000);
+            expect (out.getMagnitude (25000, 8000) < 0.12f);
+        }
+
         beginTest ("notes starting together on a self-cutting channel all sound");
         {
             Bench bench (makeSwell (5 * 48000, 0.2f));

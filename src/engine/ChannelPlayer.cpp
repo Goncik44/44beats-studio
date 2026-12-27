@@ -100,6 +100,13 @@ bool ChannelPlayer::slide (double semitones, int gateTicks, int numSamples) noex
     return any;
 }
 
+void ChannelPlayer::hold (int gateTicks) noexcept
+{
+    for (auto& voice : voices)
+        if (voice.active && voice.fadeLeft < 0 && ! voice.preview && voice.gate > 0)
+            voice.gate = juce::jmax (voice.gate, gateTicks);
+}
+
 void ChannelPlayer::tick() noexcept
 {
     for (auto& voice : voices)

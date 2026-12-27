@@ -482,6 +482,10 @@ void MainView::dropSound (int index, const juce::File& file)
     }
 
     showChannel();
+
+    if (pianoRoll.isVisible())
+        openRoll();                 // it shows the channel the sound went to
+
     load (index, file, true);
 }
 
@@ -496,6 +500,9 @@ void MainView::addChannel()
     rack.select (index);
     channelsChanged();
     rackViewport.setViewPosition (0, rack.getHeight());        // show the new row
+
+    if (pianoRoll.isVisible())
+        openRoll();
 }
 
 void MainView::removeChannel (int index)

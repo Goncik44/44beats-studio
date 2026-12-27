@@ -247,6 +247,26 @@ void Engine::takeNewSamples (juce::AudioBuffer<float>& out) noexcept
     swapLock.exit();
 }
 
+int Engine::slideTicksAt (int patternIndex, int channel, int step) const noexcept
+{
+    int ticks = 0;
+
+    for (int pitch = minPitch; pitch <= maxPitch; ++pitch)
+    {
+        const auto note = unpack (notes[cellIndex (patternIndex, channel, step, pitch)].load (std::memory_order_relaxed));
+
+        if (! note.has_value())
+            continue;
+
+        if (note->type != NoteType::slide)
+            return 0;                       // the slide belongs to the note starting with it
+
+        ticks = juce::jmax (ticks, juce::jmax (1, note->length) * Clock::ticksPerStep);
+    }
+
+    return ticks;
+}
+
 void Engine::playTick (int tick) noexcept
 {
     const int step = tick / Clock::ticksPerStep;
@@ -260,6 +280,12 @@ void Engine::playTick (int tick) noexcept
     {
         auto& channel = channels[(size_t) c];
         auto& player = channel.player;
+
+        // A note ending exactly where a slide starts is still there to be bent.
+        if (onTheStep)
+            if (const int ticks = slideTicksAt (patternIndex, c, step); ticks > 0)
+                player.hold (ticks + 1);                   // one for the tick below
+
         player.tick();                                     // notes with a length run out
 
         if (player.sample == nullptr)

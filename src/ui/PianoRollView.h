@@ -57,7 +57,8 @@ private:
     Position held;                                   // the note being made, moved or resized
     int grabbedAt = 0;                               // steps from its start to the mouse
     bool stretched = false;                          // a new note was dragged past its first cell
-    juce::Point<int> last;
+    juce::Point<int> last, pressedAt;
+    bool moved = false;                              // the mouse has really left where it was pressed
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PianoGrid)
 };

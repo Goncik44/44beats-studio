@@ -109,6 +109,7 @@ private:
 
     bool hasNotes (int pattern, int channel) const noexcept;
     void playTick (int tick) noexcept;                 // audio thread
+    int slideTicksAt (int pattern, int channel, int step) const noexcept;   // 0: no slide to hold on to
     void renderChannels (juce::AudioBuffer<float>& out, int from, int to,
                          const float* gainAtStart, const float* gainAtEnd) noexcept;
 

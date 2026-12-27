@@ -67,7 +67,7 @@ private:
     ChannelList& list;
     std::vector<Row> rows;
     juce::TextButton addButton;
-    int selected = 0;
+    int selected = 0, selectedSlot = 0;                      // the slot keeps it on the same channel
     int shownStep = -1, shownPattern = 0;
     int dropRow = -1;                                        // where a dragged sound would land
     juce::Point<int> lastDrag;
