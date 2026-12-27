@@ -179,6 +179,19 @@ struct PianoRollTests : juce::UnitTest
             expectEquals (notesIn (engine, slot), 2);
         }
 
+        beginTest ("changing the pattern during a drag leaves the other pattern alone");
+        {
+            clear();
+            engine.setNote (1, slot, 2, 0, { 2 });
+            grid.press (at (2, 0), false);                     // a new note in the first pattern
+            engine.setPattern (1);
+            grid.drag (at (9, 0));
+            grid.release();
+            expectEquals (engine.getNote (1, slot, 2, 0)->length, 2);
+            expectEquals (length (2, 0), 0);
+            engine.setPattern (0);
+        }
+
         beginTest ("a key plays its pitch without writing a note");
         {
             clear();

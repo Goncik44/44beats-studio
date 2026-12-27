@@ -54,6 +54,7 @@ private:
     NoteType tool = NoteType::normal;
 
     Mode mode = Mode::none;
+    int heldPattern = 0;                             // the one shown when the mouse went down
     Position held;                                   // the note being made, moved or resized
     int grabbedAt = 0;                               // steps from its start to the mouse
     bool stretched = false;                          // a new note was dragged past its first cell

@@ -117,6 +117,7 @@ void PianoGrid::press (juce::Point<int> point, bool erase)
     mode = Mode::none;
     last = pressedAt = point;
     moved = false;
+    heldPattern = engine.getPattern();
 
     if (point.x >= 0 && point.x < keysWidth)
     {
@@ -167,6 +168,9 @@ void PianoGrid::press (juce::Point<int> point, bool erase)
 
 void PianoGrid::drag (juce::Point<int> point)
 {
+    if (engine.getPattern() != heldPattern)          // never edit what is no longer shown
+        mode = Mode::none;
+
     if (mode == Mode::none)
         return;
 

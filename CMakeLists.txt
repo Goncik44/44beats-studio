@@ -37,6 +37,7 @@ set(TEST_SOURCES
     tests/LoaderTests.cpp
     tests/PianoRollTests.cpp
     tests/ProjectTests.cpp
+    tests/PlaylistTests.cpp
     tests/RackTests.cpp
     tests/Snapshot.cpp)
 
@@ -48,6 +49,7 @@ set(UI_SOURCES
     src/ui/DefaultKit.cpp
     src/ui/MainView.cpp
     src/ui/PianoRollView.cpp
+    src/ui/PlaylistView.cpp
     src/ui/RackView.cpp)
 target_sources(Studio PRIVATE src/Main.cpp ${UI_SOURCES} ${ENGINE_SOURCES})
 target_include_directories(Studio PRIVATE src)
