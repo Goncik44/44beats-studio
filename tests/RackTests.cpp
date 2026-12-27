@@ -75,7 +75,7 @@ struct RackTests : juce::UnitTest
         {
             Engine engine;
             RackView rack (engine);
-            rack.setSize (912, RackView::preferredHeight);
+            rack.setSize (672, RackView::preferredHeight);   // beside the browser at 960 wide
             juce::RectangleList<int> used;
 
             for (int c = 0; c < Engine::numChannels; ++c)

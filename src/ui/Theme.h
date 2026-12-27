@@ -29,6 +29,12 @@ public:
         setColour (juce::Slider::thumbColourId, colours::text);
         setColour (juce::Slider::textBoxTextColourId, colours::accent);
         setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+        setColour (juce::TextEditor::backgroundColourId, colours::background);
+        setColour (juce::TextEditor::textColourId, colours::text);
+        setColour (juce::TextEditor::outlineColourId, colours::button);
+        setColour (juce::TextEditor::focusedOutlineColourId, colours::accent);
+        setColour (juce::CaretComponent::caretColourId, colours::accent);
+        setColour (juce::ScrollBar::thumbColourId, juce::Colour (0xff3d4759));
     }
 
     void drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour& colour,

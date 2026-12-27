@@ -27,6 +27,7 @@ set(ENGINE_SOURCES
 set(TEST_SOURCES
     tests/TestMain.cpp
     tests/BrowserTests.cpp
+    tests/BrowserViewTests.cpp
     tests/ClockTests.cpp
     tests/DeviceTests.cpp
     tests/EngineTests.cpp
@@ -38,6 +39,7 @@ juce_add_gui_app(Studio
     PRODUCT_NAME "44beats studio"
     COMPANY_NAME "44beats")
 set(UI_SOURCES
+    src/ui/BrowserView.cpp
     src/ui/DefaultKit.cpp
     src/ui/MainView.cpp
     src/ui/RackView.cpp)

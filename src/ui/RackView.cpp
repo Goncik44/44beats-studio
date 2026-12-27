@@ -200,6 +200,45 @@ void RackView::refresh()
     }
 }
 
+bool RackView::isInterestedInDragSource (const SourceDetails& details)
+{
+    return details.description.isString() && juce::File::isAbsolutePath (details.description.toString());
+}
+
+void RackView::itemDragMove (const SourceDetails& details)
+{
+    const int row = details.localPosition.y >= 0 ? details.localPosition.y / rowHeight : -1;
+
+    if (row != dropRow)
+    {
+        dropRow = row;
+        repaint();
+    }
+}
+
+void RackView::itemDragExit (const SourceDetails&)
+{
+    dropRow = -1;
+    repaint();
+}
+
+void RackView::itemDropped (const SourceDetails& details)
+{
+    const auto y = details.localPosition.y;
+    const int channel = y >= 0 ? y / rowHeight : -1;
+
+    dropRow = -1;
+    repaint();
+
+    if (channel < 0 || channel >= Engine::numChannels || ! isInterestedInDragSource (details))
+        return;
+
+    selected = channel;
+
+    if (onFileDropped != nullptr)
+        onFileDropped (channel, juce::File (details.description.toString()));
+}
+
 void RackView::paint (juce::Graphics& g)
 {
     const int pattern = engine.getPattern();
@@ -220,6 +259,13 @@ void RackView::paint (juce::Graphics& g)
                 g.drawRoundedRectangle (cell.expanded (1.0f), 7.0f, 2.0f);
             }
         }
+
+    if (dropRow >= 0 && dropRow < Engine::numChannels)
+    {
+        g.setColour (channelInfo (dropRow).colour);
+        g.drawRoundedRectangle (juce::Rectangle<int> (0, dropRow * rowHeight, getWidth(), rowHeight)
+                                    .toFloat().reduced (1.0f), 8.0f, 2.0f);
+    }
 }
 
 void RackView::resized()

@@ -8,6 +8,7 @@
     Left button puts steps, right button removes them, dragging continues. The steps
     and settings are read from and written to the engine. */
 class RackView : public juce::Component,
+                 public juce::DragAndDropTarget,
                  private juce::Timer
 {
 public:
@@ -25,6 +26,12 @@ public:
     void syncControls();                                     // knobs and lights follow the engine
 
     std::function<void (int channel)> onChannelChosen;
+    std::function<void (int channel, const juce::File&)> onFileDropped;
+
+    bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDragMove (const SourceDetails&) override;
+    void itemDragExit (const SourceDetails&) override;
+    void itemDropped (const SourceDetails&) override;
     std::function<void (int channel)> onSilentChannel;       // a step was put where there is no sound
 
     void paint (juce::Graphics&) override;
@@ -50,6 +57,7 @@ private:
     std::array<Row, Engine::numChannels> rows;
     int selected = 0;
     int shownStep = -1, shownPattern = 0;
+    int dropRow = -1;                                        // where a dragged sound would land
     juce::Point<int> lastDrag;
     bool painting = false, erasing = false;
 
