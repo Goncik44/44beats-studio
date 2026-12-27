@@ -217,8 +217,10 @@ void Engine::process (juce::AudioBuffer<float>& out) noexcept
     const bool starting = nowPlaying && ! wasPlaying;
     const auto requested = auditions.exchange (0);
 
-    // Only one preview at a time, and pressing Play ends it.
-    if (requested != 0 || starting)
+    // Only one preview at a time; pressing Play or "Cisza" ends it.
+    const bool silence = silencePreviews.exchange (false);
+
+    if (requested != 0 || starting || silence)
         for (auto& channel : channels)
             channel.player.fadePreviews();
 

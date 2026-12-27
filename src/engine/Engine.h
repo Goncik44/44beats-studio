@@ -39,7 +39,11 @@ public:
     void audition (int channel) noexcept;              // one preview at a time, even when stopped
 
     void preview (std::shared_ptr<const Sample> sample);   // plays a sound that is on no channel
-    void stopPreview()                                 { preview (nullptr); }
+    void stopPreview()                                 // also ends a sound tried on a channel
+    {
+        preview (nullptr);
+        silencePreviews = true;
+    }
 
     void setPlaying (bool shouldPlay) noexcept         { playing = shouldPlay; }
     bool isPlaying() const noexcept                    { return playing; }
@@ -85,6 +89,7 @@ private:
     std::array<std::array<std::atomic<unsigned>, numChannels>, numPatterns> steps {};   // one bit per step
     std::atomic<int> pattern { 0 };
     std::atomic<unsigned> auditions { 0 };             // one bit per channel
+    std::atomic<bool> silencePreviews { false };
 
     Clock clock;                                       // audio thread
     bool wasPlaying = false;

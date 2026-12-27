@@ -4,30 +4,12 @@
 BrowserModel::BrowserModel (juce::File settingsFile) : settings (std::move (settingsFile))
 {
     load();
+    rebuild();
 }
 
-void BrowserModel::setFiles (std::vector<SoundFile> newFiles)
+void BrowserModel::setIndex (SoundIndex newIndex)
 {
-    sounds = std::move (newFiles);
-
-    std::sort (sounds.begin(), sounds.end(), [] (const SoundFile& a, const SoundFile& b)
-    {
-        const int byFolder = a.folder.compareNatural (b.folder);
-        return byFolder != 0 ? byFolder < 0 : a.name.compareNatural (b.name) < 0;
-    });
-
-    tree = {};
-
-    for (int i = 0; i < (int) sounds.size(); ++i)
-    {
-        auto* folder = &tree;
-
-        for (const auto& part : juce::StringArray::fromTokens (sounds[(size_t) i].folder, "/", {}))
-            folder = &folder->folders[part];
-
-        folder->files.push_back (i);
-    }
-
+    index = std::move (newIndex);
     rebuild();
 }
 
@@ -64,7 +46,7 @@ bool BrowserModel::matches (const SoundFile& sound) const
     return true;
 }
 
-void BrowserModel::addRows (const Folder& folder, const juce::String& path, int depth)
+void BrowserModel::addRows (const SoundFolder& folder, const juce::String& path, int depth)
 {
     for (const auto& [name, child] : folder.folders)
     {
@@ -73,12 +55,18 @@ void BrowserModel::addRows (const Folder& folder, const juce::String& path, int 
 
         visible.push_back ({ true, open, depth, -1, name, childPath });
 
+        if (depth == 0)
+            visible.back().root = index.roots[name];
+
         if (open)
             addRows (child, childPath, depth + 1);
     }
 
     for (const int i : folder.files)
-        visible.push_back ({ false, false, depth, i, sounds[(size_t) i].name, sounds[(size_t) i].file.getFullPathName() });
+    {
+        const auto& sound = index.sounds[(size_t) i];
+        visible.push_back ({ false, false, depth, i, sound.name, sound.file.getFullPathName() });
+    }
 }
 
 void BrowserModel::rebuild()
@@ -87,13 +75,34 @@ void BrowserModel::rebuild()
 
     if (words.isEmpty() && ! favouritesOnly)
     {
-        addRows (tree, {}, 0);
+        addRows (index.tree, {}, 0);
+
+        // An added folder with no sounds (yet) still needs a row, so it can be removed.
+        for (const auto& folder : folders)
+        {
+            const bool shown = std::any_of (index.roots.begin(), index.roots.end(),
+                                            [&folder] (const auto& root) { return root.second == folder; });
+
+            if (shown)
+                continue;
+
+            const auto note = ! folder.isDirectory() ? " (brak folderu)"
+                              : index.sounds.empty() ? "" : " (pusty)";
+            const auto name = folder.getFileName().isNotEmpty() ? folder.getFileName() : folder.getFullPathName();
+
+            visible.push_back ({ true, false, 0, -1, name + note, {}, folder });
+        }
+
         return;
     }
 
-    for (int i = 0; i < (int) sounds.size(); ++i)
-        if (matches (sounds[(size_t) i]))
-            visible.push_back ({ false, false, 0, i, sounds[(size_t) i].name, sounds[(size_t) i].file.getFullPathName() });
+    for (int i = 0; i < (int) index.sounds.size(); ++i)
+    {
+        const auto& sound = index.sounds[(size_t) i];
+
+        if (matches (sound))
+            visible.push_back ({ false, false, 0, i, sound.name, sound.file.getFullPathName() });
+    }
 }
 
 bool BrowserModel::isFavourite (const juce::File& file) const
@@ -115,13 +124,17 @@ void BrowserModel::toggleFavourite (const juce::File& file)
 void BrowserModel::addFolder (const juce::File& folder)
 {
     if (folders.addIfNotAlreadyThere (folder))
+    {
         save();
+        rebuild();
+    }
 }
 
 void BrowserModel::removeFolder (const juce::File& folder)
 {
     folders.removeAllInstancesOf (folder);
     save();
+    rebuild();
 }
 
 void BrowserModel::load()

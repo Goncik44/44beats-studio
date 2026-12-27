@@ -1,4 +1,5 @@
 #include "SoundLibrary.h"
+#include <algorithm>
 
 namespace
 {
@@ -48,7 +49,7 @@ std::vector<SoundFile> scanSounds (const juce::Array<juce::File>& roots,
                                                             : label;
             const auto name = file.getFileNameWithoutExtension();
 
-            found.push_back ({ file, folder, name, (folder + "/" + name).toLowerCase() });
+            found.push_back ({ file, folder, name, (folder + "/" + name).toLowerCase(), root });
         }
     }
 
@@ -56,4 +57,31 @@ std::vector<SoundFile> scanSounds (const juce::Array<juce::File>& roots,
         return {};
 
     return found;
+}
+
+SoundIndex indexSounds (std::vector<SoundFile> sounds)
+{
+    SoundIndex index;
+    index.sounds = std::move (sounds);
+
+    std::sort (index.sounds.begin(), index.sounds.end(), [] (const SoundFile& a, const SoundFile& b)
+    {
+        const int byFolder = a.folder.compareNatural (b.folder);
+        return byFolder != 0 ? byFolder < 0 : a.name.compareNatural (b.name) < 0;
+    });
+
+    for (int i = 0; i < (int) index.sounds.size(); ++i)
+    {
+        const auto& sound = index.sounds[(size_t) i];
+        const auto parts = juce::StringArray::fromTokens (sound.folder, "/", {});
+        auto* folder = &index.tree;
+
+        for (const auto& part : parts)
+            folder = &folder->folders[part];
+
+        folder->files.push_back (i);
+        index.roots[parts[0]] = sound.root;
+    }
+
+    return index;
 }

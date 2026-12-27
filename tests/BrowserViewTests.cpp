@@ -72,6 +72,55 @@ struct BrowserViewTests : juce::UnitTest
             expectEquals (view.getNumRows(), 3);
         }
 
+        beginTest ("the selected row stays selected when a folder opens or a star is clicked");
+        {
+            view.selectRow (0);
+            view.clickRow (0, 40);                              // closes
+            expectEquals (view.getSelectedRow(), 0);
+            view.clickRow (0, 40);                              // opens
+            expectEquals (view.getSelectedRow(), 0);
+            view.selectRow (2);
+            view.clickRow (2, view.getRowWidth() - 8);
+            expectEquals (view.getSelectedRow(), 2);
+            view.refresh();                                     // as after a new scan
+            expectEquals (view.getSelectedRow(), 2);
+        }
+
+        beginTest ("the second click of a double click does not close the folder again");
+        {
+            view.clickRow (0, 40, 1);
+            view.clickRow (0, 40, 2);
+            expectEquals (view.getNumRows(), 1);
+            view.clickRow (0, 40, 1);
+            view.clickRow (0, 40, 2);
+            expectEquals (view.getNumRows(), 3);
+        }
+
+        beginTest ("the panel buttons give the keyboard back, so Space is Play again");
+        {
+            int left = 0;
+            view.onLeaveSearch = [&left] { ++left; };
+
+            for (auto* child : view.getChildren())
+                if (auto* button = dynamic_cast<juce::Button*> (child))
+                    if (button->getButtonText() == "Cisza" || button->getButtonText() == "Ulubione")
+                        button->onClick();
+
+            expectEquals (left, 2);
+
+            const juce::MouseEvent onEmptyPanel (juce::Desktop::getInstance().getMainMouseSource(), { 5.0f, 5.0f }, {},
+                                                 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &view, &view, juce::Time(),
+                                                 { 5.0f, 5.0f }, juce::Time(), 1, false);
+            view.mouseDown (onEmptyPanel);
+            expectEquals (left, 3);
+
+            Engine engine;
+            RackView rack (engine);
+
+            for (auto* child : rack.getChildren())
+                expect (child->getMouseClickGrabsKeyboardFocus());   // the click climbs to the window
+        }
+
         beginTest ("a sound dropped on a row of the rack goes to that channel");
         {
             Engine engine;

@@ -101,10 +101,10 @@ MainView::MainView() : browserModel (browserSettings())
     for (auto& button : patternButtons)
         controls.add (&button);
 
+    // A click on any of these moves the keyboard from the search box back to the window.
     for (auto* c : controls)
     {
         c->setWantsKeyboardFocus (false);
-        c->setMouseClickGrabsKeyboardFocus (false);
         addAndMakeVisible (c);
     }
 
@@ -241,11 +241,11 @@ void MainView::waitForBackgroundWork()
 
 void MainView::collectResults()
 {
-    std::vector<SoundFile> found;
+    SoundIndex found;
 
     if (scan.take (found))
     {
-        browserModel.setFiles (std::move (found));
+        browserModel.setIndex (std::move (found));
 
         // The packs folder starts open, so the packs are there without a click.
         if (! packsOpened && drumPacks().isDirectory())
@@ -313,6 +313,7 @@ void MainView::chooseFolder()
                               if (folder.isDirectory())
                               {
                                   browserModel.addFolder (folder);
+                                  browser.refresh();
                                   scanFolders();
                               }
 

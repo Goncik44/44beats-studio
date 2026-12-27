@@ -122,6 +122,33 @@ struct BrowserTests : juce::UnitTest
             expectEquals (BrowserModel (settings).extraFolders().size(), 0);
         }
 
+        beginTest ("every added folder has its own row to remove it by, also when empty or gone");
+        {
+            settings.deleteFile();
+            const auto first = pack.root.getChildFile ("808/Long"), second = pack.root.getChildFile ("other/Long"),
+                       gone = pack.root.getChildFile ("gone"), empty = pack.root.getChildFile ("empty");
+            expect (second.getChildFile ("x.wav").create().wasOk() && empty.createDirectory().wasOk());
+
+            BrowserModel model (settings);
+
+            for (const auto& folder : { first, second, gone, empty })
+                model.addFolder (folder);
+
+            // before the first scan has finished
+            expectEquals ((int) model.rows().size(), 4);
+
+            model.setFiles (scanSounds ({ first, second, gone, empty }, [] { return false; }));
+            expectEquals (describe (model), juce::String ("+ Long|+ Long (2)|+ gone (brak folderu)|+ empty (pusty)"));
+            expect (model.rows()[0].root == first && model.rows()[1].root == second);
+            expect (model.rows()[2].root == gone && model.rows()[3].root == empty);
+
+            model.removeFolder (second);
+            model.removeFolder (gone);
+            expect (describe (model).contains ("Long") && ! describe (model).contains ("gone"));
+        }
+
+        settings.deleteFile();
+
         beginTest ("a damaged settings file is ignored");
         {
             settings.replaceWithText ("rubbish\nfav\t\ndir\tnot a path\n\x01\x02");

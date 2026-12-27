@@ -13,6 +13,7 @@ struct BrowserRow
     int file = -1;              // index into files(), -1 for folders
     juce::String text;
     juce::String path;          // folder rows: their folder; file rows: where the file is
+    juce::File root;            // top rows: the scanned folder
 };
 
 /** What the browser list shows: a tree of folders, or a flat list while searching
@@ -22,14 +23,15 @@ class BrowserModel
 public:
     explicit BrowserModel (juce::File settingsFile);
 
-    void setFiles (std::vector<SoundFile> newFiles);
+    void setFiles (std::vector<SoundFile> newFiles)      { setIndex (indexSounds (std::move (newFiles))); }
+    void setIndex (SoundIndex newIndex);                 // already sorted, cheap
     void setSearch (const juce::String& text);
     void setFavouritesOnly (bool only);
     bool isFavouritesOnly() const                        { return favouritesOnly; }
     void toggleFolder (const juce::String& path);
 
     const std::vector<BrowserRow>& rows() const          { return visible; }
-    const std::vector<SoundFile>& files() const          { return sounds; }
+    const std::vector<SoundFile>& files() const          { return index.sounds; }
 
     void toggleFavourite (const juce::File&);
     bool isFavourite (const juce::File&) const;
@@ -39,26 +41,14 @@ public:
     void removeFolder (const juce::File&);
 
 private:
-    struct NaturalOrder
-    {
-        bool operator() (const juce::String& a, const juce::String& b) const   { return a.compareNatural (b) < 0; }
-    };
-
-    struct Folder
-    {
-        std::map<juce::String, Folder, NaturalOrder> folders;
-        std::vector<int> files;
-    };
-
-    void addRows (const Folder&, const juce::String& path, int depth);
+    void addRows (const SoundFolder&, const juce::String& path, int depth);
     bool matches (const SoundFile&) const;
     void load();
     void save() const;
     void rebuild();
 
     const juce::File settings;
-    std::vector<SoundFile> sounds;                       // sorted by folder, then name
-    Folder tree;
+    SoundIndex index;
     std::vector<BrowserRow> visible;
     std::set<juce::String> openFolders, favourites;
     juce::Array<juce::File> folders;

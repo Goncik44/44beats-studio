@@ -28,8 +28,7 @@ BrowserView::BrowserView (BrowserModel& m) : model (m)
         if (onStopPreview != nullptr)
             onStopPreview();
 
-        if (onLeaveSearch != nullptr)
-            onLeaveSearch();
+        leave();
     };
 
     silence.setButtonText ("Cisza");
@@ -38,15 +37,17 @@ BrowserView::BrowserView (BrowserModel& m) : model (m)
     {
         if (onStopPreview != nullptr)
             onStopPreview();
+
+        leave();
     };
 
     favourites.setButtonText ("Ulubione");
     favourites.setClickingTogglesState (true);
     favourites.onClick = [this]
     {
-        list.deselectAllRows();
         model.setFavouritesOnly (favourites.getToggleState());
         refresh();
+        leave();
     };
 
     addFolder.setButtonText (utf8 ("Dodaj folder"));
@@ -70,6 +71,8 @@ BrowserView::BrowserView (BrowserModel& m) : model (m)
         button->setMouseClickGrabsKeyboardFocus (false);
     }
 
+    setMouseClickGrabsKeyboardFocus (false);      // or a click on the panel would land in the search box
+
     for (auto* child : std::initializer_list<juce::Component*> { &search, &silence, &favourites, &addFolder, &list, &count })
         addAndMakeVisible (child);
 
@@ -89,10 +92,30 @@ const BrowserRow* BrowserView::rowAt (int row) const
 int BrowserView::getNumRows()                  { return (int) model.rows().size(); }
 int BrowserView::getRowWidth() const           { return list.getVisibleRowWidth(); }
 
+void BrowserView::leave()
+{
+    if (onLeaveSearch != nullptr)
+        onLeaveSearch();
+}
+
 void BrowserView::refresh()
 {
+    restoring = true;                // putting the selection back must not preview anything
     list.deselectAllRows();          // the old row number would now point at another file
     list.updateContent();
+
+    for (int i = 0; i < getNumRows(); ++i)
+    {
+        const auto& row = model.rows()[(size_t) i];
+
+        if (row.isFolder == selectedIsFolder && row.path == selectedPath && selectedPath.isNotEmpty())
+        {
+            list.selectRow (i, true);
+            break;
+        }
+    }
+
+    restoring = false;
     list.repaint();
     updateCount();
 }
@@ -108,7 +131,6 @@ void BrowserView::setSearch (const juce::String& text)
     if (search.getText() != text)
         search.setText (text, false);
 
-    list.deselectAllRows();
     model.setSearch (text);
     refresh();
     list.scrollToEnsureRowIsOnscreen (0);
@@ -124,7 +146,10 @@ void BrowserView::updateCount()
                    juce::dontSendNotification);
 }
 
-void BrowserView::clickRow (int index, int x)
+void BrowserView::selectRow (int index)       { list.selectRow (index); }
+int BrowserView::getSelectedRow() const       { return list.getSelectedRow(); }
+
+void BrowserView::clickRow (int index, int x, int numberOfClicks)
 {
     const auto* row = rowAt (index);
 
@@ -133,7 +158,13 @@ void BrowserView::clickRow (int index, int x)
 
     if (row->isFolder)
     {
-        model.toggleFolder (juce::String (row->path));
+        // Rows of empty folders have nothing to open; a double click must not close what it opened.
+        if (row->path.isEmpty() || numberOfClicks > 1)
+            return;
+
+        selectedPath = row->path;
+        selectedIsFolder = true;
+        model.toggleFolder (juce::String (selectedPath));
         refresh();
         return;
     }
@@ -143,7 +174,11 @@ void BrowserView::clickRow (int index, int x)
     if (x >= getRowWidth() - starZone)
     {
         model.toggleFavourite (file);
-        refresh();
+
+        if (model.isFavouritesOnly())
+            refresh();
+        else
+            list.repaint();
     }
     else if (onPreview != nullptr)
     {
@@ -162,7 +197,6 @@ void BrowserView::returnKeyPressed (int index)
     if (const auto* row = rowAt (index); row != nullptr && row->isFolder)
     {
         clickRow (index, 0);
-        list.selectRow (index);
     }
     else
     {
@@ -180,7 +214,7 @@ void BrowserView::listBoxItemClicked (int index, const juce::MouseEvent& event)
     if (event.mods.isPopupMenu())
         showFolderMenu (*row);
     else
-        clickRow (index, event.x);
+        clickRow (index, event.x, event.getNumberOfClicks());
 }
 
 void BrowserView::listBoxItemDoubleClicked (int index, const juce::MouseEvent& event)
@@ -191,39 +225,42 @@ void BrowserView::listBoxItemDoubleClicked (int index, const juce::MouseEvent& e
 
 void BrowserView::selectedRowsChanged (int index)
 {
+    const auto* row = rowAt (index);
+
+    if (restoring || row == nullptr)
+        return;
+
+    selectedPath = row->path;
+    selectedIsFolder = row->isFolder;
+
     // Arrow keys preview as they go. Mouse clicks are handled where they happen.
     if (juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown())
         return;
 
-    if (const auto* row = rowAt (index); row != nullptr && ! row->isFolder && onPreview != nullptr)
+    if (! row->isFolder && onPreview != nullptr)
         onPreview (juce::File (row->path));
 }
 
 void BrowserView::showFolderMenu (const BrowserRow& row)
 {
-    if (! row.isFolder || row.depth != 0)
+    // Only folders the user added can be taken off the list.
+    if (! row.isFolder || row.depth != 0 || ! model.extraFolders().contains (row.root))
         return;
 
-    for (const auto& folder : model.extraFolders())
-    {
-        if (folder.getFileName() != row.text)
-            continue;
+    juce::PopupMenu menu;
+    menu.addItem (utf8 ("Usuń folder z listy (pliki zostają)"),
+                  [safe = juce::Component::SafePointer<BrowserView> (this), folder = row.root]
+                  {
+                      if (safe == nullptr)
+                          return;
 
-        juce::PopupMenu menu;
-        menu.addItem (utf8 ("Usuń folder z listy (pliki zostają)"),
-                      [safe = juce::Component::SafePointer<BrowserView> (this), folder]
-                      {
-                          if (safe == nullptr)
-                              return;
+                      safe->model.removeFolder (folder);
+                      safe->refresh();
 
-                          safe->model.removeFolder (folder);
-
-                          if (safe->onFoldersChanged != nullptr)
-                              safe->onFoldersChanged();
-                      });
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
-        return;
-    }
+                      if (safe->onFoldersChanged != nullptr)
+                          safe->onFoldersChanged();
+                  });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
 }
 
 juce::var BrowserView::getDragSourceDescription (const juce::SparseSet<int>& selected)

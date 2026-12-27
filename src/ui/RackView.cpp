@@ -79,11 +79,10 @@ RackView::RackView (Engine& e) : engine (e)
             engine.setVolume (c, (float) rows[(size_t) c].volume->getValue() / 100.0f);
         };
 
-        // Nothing here takes the keyboard, so Space always means Play/Stop.
+        // Nothing here keeps the keyboard: a click passes it to the window, so Space means Play/Stop.
         for (auto* child : std::initializer_list<juce::Component*> { row.mute.get(), row.name.get(), row.volume.get() })
         {
             child->setWantsKeyboardFocus (false);
-            child->setMouseClickGrabsKeyboardFocus (false);
             addAndMakeVisible (child);
         }
     }

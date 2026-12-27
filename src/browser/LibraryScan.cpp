@@ -21,7 +21,7 @@ void LibraryScan::start (juce::Array<juce::File> folders)
     notify();
 }
 
-bool LibraryScan::take (std::vector<SoundFile>& out)
+bool LibraryScan::take (SoundIndex& out)
 {
     const juce::ScopedLock sl (lock);
 
@@ -68,11 +68,13 @@ void LibraryScan::run()
             return threadShouldExit() || number != asked;
         });
 
+        auto index = indexSounds (std::move (found));      // the slow sorting stays on this thread
+
         const juce::ScopedLock sl (lock);
 
         if (number == asked)
         {
-            result = std::move (found);
+            result = std::move (index);
             finished = number;
         }
     }

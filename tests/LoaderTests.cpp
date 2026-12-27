@@ -111,7 +111,7 @@ struct LibraryScanTests : juce::UnitTest
         beginTest ("the list arrives from the background, and a newer scan wins");
         {
             LibraryScan scan;
-            std::vector<SoundFile> found;
+            SoundIndex found;
             scan.start ({ a });
             scan.start ({ b });
             int deliveries = 0;
@@ -125,8 +125,9 @@ struct LibraryScanTests : juce::UnitTest
             }
 
             expectEquals (deliveries, 1);
-            expectEquals ((int) found.size(), 1);
-            expectEquals (found.empty() ? juce::String() : found[0].name, juce::String ("two"));
+            expectEquals ((int) found.sounds.size(), 1);
+            expectEquals (found.sounds.empty() ? juce::String() : found.sounds[0].name, juce::String ("two"));
+            expect (found.roots["B"] == b);
         }
 
         folder.deleteRecursively();

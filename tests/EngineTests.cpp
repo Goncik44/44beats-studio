@@ -369,6 +369,25 @@ struct EngineTests : juce::UnitTest
             expectEquals (render (e, 512).getMagnitude (0, 512), 0.0f);
         }
 
+        beginTest ("stopping previews also silences a sound just tried on a channel, not the beat");
+        {
+            Engine e;
+            e.prepare (48000, 512);
+            e.setSample (4, makeSwell (5 * 48000, 0.2f));
+            e.audition (4);
+            render (e, 2048);
+            e.stopPreview();
+            render (e, 512);
+            expectEquals (render (e, 512).getMagnitude (0, 512), 0.0f);
+
+            beat (e, makeSwell (5 * 48000, 0.1f));
+            e.setPlaying (true);
+            render (e, 2048);
+            e.stopPreview();
+            render (e, 512);
+            expectWithinAbsoluteError (render (e, 512).getMagnitude (0, 512), 0.1f * half, 0.005f);
+        }
+
         beginTest ("the playing step is reported, and -1 when stopped");
         {
             Engine e;

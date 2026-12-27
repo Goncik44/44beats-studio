@@ -11,7 +11,7 @@ public:
     ~LibraryScan() override;
 
     void start (juce::Array<juce::File> folders);
-    bool take (std::vector<SoundFile>& out);        // true once per finished scan
+    bool take (SoundIndex& out);                    // true once per finished scan
     bool isBusy() const;                            // still scanning, or a list not yet taken
 
 private:
@@ -19,6 +19,6 @@ private:
 
     juce::CriticalSection lock;
     juce::Array<juce::File> roots;
-    std::vector<SoundFile> result;
+    SoundIndex result;
     int asked = 0, finished = 0, taken = 0;         // scan numbers
 };

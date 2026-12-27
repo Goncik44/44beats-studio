@@ -44,6 +44,29 @@
 - Final: minor (deferred): demo beat code for pictures ships inside the app
 - 808 ucina poprzednią nutę (jak "cut itself" w FL), pozostałe kanały nakładają się.
 - Wyjście ma stały zapas −6 dB do czasu miksera (etap 6).
-- 5 stałych kanałów; dodawanie kanałów przyjdzie z przeglądarką (etap 3).
+- 5 stałych kanałów; dodawanie kanałów nie weszło do etapu 3 (nie było go w planie), przeniesione do etapu 4.
 - Klik w nazwę kanału wybiera go i odtwarza; "Wczytaj dźwięk" wczytuje do wybranego (piano roll to etap 4).
 - Przy starcie kick, clap, hi-hat i 808 ładują się z paczki `01-hard-trap`, jeśli jest na dysku.
+
+## Etap 3
+
+- Klik = odsłuch; dwuklik, Enter albo przeciągnięcie = na kanał. Szukanie i ulubione pokazują płaską listę.
+- Ulubione i dodane foldery są w `%APPDATA%/44beats studio/browser.txt`.
+- Ruling: background scan lives in src/browser/LibraryScan, and the packs folder starts open - without it the packs hide behind one extra click - cost if wrong: one click.
+- Ruling: browser column 228 px (mock-up 200) - sixteen steps and the search box both fit at 960 - cost if wrong: a few pixels.
+- Final: fixed (RED→GREEN, suite 409/409): "Cisza"/Esc did not stop a sound tried on a channel; Space could type into the search box after clicking elsewhere; the selection was lost after opening a folder or clicking a star; a double click opened and closed a folder; some added folders could not be removed; a very large library froze the window while sorting.
+- Final: Ruling: more than 5 channels moves to stage 4 - not in this stage's spec row or plan - cost if wrong: user waits one stage for a sixth channel.
+- Final: Ruling: no drag from Windows Explorer, no folder watching (new files show after restart), open folders not remembered, a folder added inside another shows its sounds twice, favourites of a removed folder stay in the file but hidden - the plan asks for none of these - cost if wrong: small later additions.
+- Final: Ruling: files over 30 s are not previewed - the plan asks for a message - cost if wrong: long loops cannot be heard in the browser.
+- Final: minor (deferred): search does not ignore case for Polish letters (ł, ś, ć)
+- Final: minor (deferred): Esc or Play during a slow load does not cancel that preview
+- Final: minor (deferred): a failed preview keeps its message and leaves the previous preview playing
+- Final: minor (deferred): an empty search or favourites list does not say "nothing found"
+- Final: minor (deferred): long names are cut off and there are no tooltips
+- Final: minor (deferred): the scan follows folder links and shows Recycle Bin files when a whole drive is added
+- Final: minor (deferred): an offline network folder in the list can stall the window while its row is checked
+- Final: minor (deferred): at exit a thread stuck on a slow drive is killed after 4 s
+- Final: minor (deferred): resampling a long sample runs on the window thread (about 20 ms)
+- Final: minor (deferred): a failed save of favourites is not reported
+- Final: minor (deferred): the window wiring in MainView has no tests
+- Na etap 5 (zapis projektu): kanał musi pamiętać pełną ścieżkę dźwięku, nie tylko nazwę.

@@ -16,10 +16,13 @@ public:
     std::function<void (const juce::File&)> onPreview, onChoose;
     std::function<void()> onStopPreview, onAddFolder, onFoldersChanged, onLeaveSearch;
 
+    void mouseDown (const juce::MouseEvent&) override    { leave(); }   // the panel's own empty space
     void refresh();                          // after the files in the model changed
     void setScanning (bool);
     void setSearch (const juce::String&);
-    void clickRow (int row, int x);
+    void clickRow (int row, int x, int numberOfClicks = 1);
+    void selectRow (int row);
+    int getSelectedRow() const;
     void chooseRow (int row);
     int getRowWidth() const;
 
@@ -37,6 +40,7 @@ private:
     void selectedRowsChanged (int lastRow) override;
 
     const BrowserRow* rowAt (int row) const;
+    void leave();                            // gives the keyboard back to the window
     void showFolderMenu (const BrowserRow&);
     void updateCount();
 
@@ -46,6 +50,8 @@ private:
     juce::ListBox list;
     juce::Label count;
     bool scanning = false;
+    juce::String selectedPath;               // the selection follows its item, not its row number
+    bool selectedIsFolder = false, restoring = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BrowserView)
 };
