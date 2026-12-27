@@ -6,9 +6,11 @@
 #include <vector>
 #include "ChannelPlayer.h"
 #include "Clock.h"
+#include "Effects.h"
 #include "SampleLoader.h"
 
 enum class NoteType { normal, slide, roll2, roll3, roll4 };
+enum class Effect { drive, reverb, echo, sidechain };
 
 /** One note of the piano roll; where it starts and how high it is say where it lives. */
 struct Note
@@ -31,7 +33,9 @@ public:
     static constexpr int numTracks = 5;                // of the playlist
     static constexpr int maxBars = 128;
     static constexpr int numSteps = 16;
-    static constexpr float headroom = 0.5f;            // room for channels adding up, until the mixer
+    static constexpr float headroom = 0.5f;            // room for channels adding up
+
+    Engine()                                           { makeBuffers (512); }
 
     void prepare (double sampleRate, int maxBlock);    // only while process() is not running
     void process (juce::AudioBuffer<float>& out) noexcept;
@@ -69,6 +73,23 @@ public:
     void setCutsItself (int channel, bool cuts) noexcept;
     bool getCutsItself (int channel) const noexcept    { return isChannel (channel) && channels[(size_t) channel].cutsItself; }
 
+    void setEffect (int channel, Effect, bool on) noexcept;
+    bool hasEffect (int channel, Effect) const noexcept;
+    void setFilter (int channel, float amount) noexcept;       // 0..1, 1 = wide open
+    float getFilter (int channel) const noexcept;
+    void setSidechainSource (int channel) noexcept;            // whose hits the others duck under
+    int getSidechainSource() const noexcept            { return sidechainSource; }
+    void setMasterVolume (float volume) noexcept;              // 0..1
+    float getMasterVolume() const noexcept             { return masterVolume; }
+    void setLimiter (bool on) noexcept                 { limiterOn = on; }
+    bool getLimiter() const noexcept                   { return limiterOn; }
+
+    /** Stops starting notes after that many bars (0 = play for ever). For export. */
+    void setBarLimit (int bars) noexcept               { barLimit = bars; }
+    bool hasFinished() const noexcept                  { return finished; }
+
+    std::shared_ptr<const Sample> getSample (int channel) const;   // as loaded from disk
+
     void audition (int channel, int pitch = 0) noexcept;   // one preview at a time, even when stopped
 
     void preview (std::shared_ptr<const Sample> sample);   // plays a sound that is on no channel
@@ -95,8 +116,17 @@ private:
         std::atomic<bool> muted { false };
         std::atomic<bool> cutsItself { false };
 
+        std::array<std::atomic<bool>, 4> effects {};   // by Effect
+        std::atomic<float> filter { 1.0f };
+
         ChannelPlayer player;                          // audio thread
         float gain = 0.0f;                             // audio thread: level used last block
+
+        // Audio thread: the channel's own path through the mixer.
+        juce::AudioBuffer<float> bus;
+        LowPass lowPass;
+        float cutoff = 0.0f;                           // where the filter's knob is now
+        float driveMix = 0.0f, filterMix = 0.0f, duckMix = 0.0f, echoSend = 0.0f, reverbSend = 0.0f;
     };
 
     static bool isChannel (int channel) noexcept       { return channel >= 0 && channel < maxChannels; }
@@ -127,8 +157,12 @@ private:
     void playTick (int tick) noexcept;                 // audio thread
     int patternsNow (int tick, int* playingNow) noexcept;   // audio thread: which patterns sound
     int slideTicksAt (int pattern, int channel, int step) const noexcept;   // -1: a new note starts
-    void renderChannels (juce::AudioBuffer<float>& out, int from, int to,
-                         const float* gainAtStart, const float* gainAtEnd) noexcept;
+    void renderChannels (int from, int to) noexcept;   // voices into the buses, ducking into duckCurve
+    void makeBuffers (int maxBlock);
+    void processBlock (juce::AudioBuffer<float>& out) noexcept;   // at most the prepared size
+    void applyEffects (Channel&, int numSamples) noexcept;
+    void settle (int channel) noexcept;                // switches take hold at once on a silent channel
+    void mix (juce::AudioBuffer<float>& out, const float* gainAtStart, const float* gainAtEnd) noexcept;
 
     static float targetGain (const Channel& channel) noexcept
     {
@@ -136,8 +170,24 @@ private:
     }
 
     void publish (Channel&);                           // hands the source, at device rate, to the audio thread
-    void takeNewSamples (juce::AudioBuffer<float>& out) noexcept;
+    void takeNewSamples (int numSamples) noexcept;
     static constexpr int previewSlot = maxChannels;
+
+    std::atomic<int> sidechainSource { 0 }, barLimit { 0 };
+    std::atomic<float> masterVolume { 1.0f };
+    std::atomic<bool> limiterOn { true }, finished { false };
+
+    // Audio thread, made in prepare().
+    int blockSize = 0;
+    juce::AudioBuffer<float> master, echoIn, reverbIn;
+    std::vector<float> duckCurve;
+    Ducker ducker;
+    Echo echo;
+    juce::Reverb reverb;
+    Limiter limiter;
+    float masterGain = 1.0f;
+    int reverbTail = 0, echoTail = 0;                  // samples still ringing
+    int barsPlayed = 0;
 
     juce::CriticalSection controlLock;                 // window thread
     double deviceRate = 0.0;

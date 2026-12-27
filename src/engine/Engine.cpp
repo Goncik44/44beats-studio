@@ -44,18 +44,81 @@ namespace
 
 void Engine::prepare (double sampleRate, int maxBlock)
 {
-    juce::ignoreUnused (maxBlock);
-
     const juce::ScopedLock lock (controlLock);
     deviceRate = sampleRate;
     clock.prepare (sampleRate);
+    makeBuffers (maxBlock);
+
+    echo.prepare (sampleRate);
+    // Settings first: setSampleRate then starts from them, not from the defaults' dry signal.
+    reverb.setParameters ({ 0.7f, 0.5f, 0.33f, 0.0f, 1.0f, 0.0f });   // room, damping, wet, dry, width
+    reverb.setSampleRate (sampleRate);
+    reverb.reset();
+    ducker.reset();
+    limiter.gain = 1.0f;
+    reverbTail = echoTail = 0;
+    masterGain = masterVolume;
     channels[(size_t) previewSlot].source = nullptr;       // an old preview must not replay
 
     for (auto& channel : channels)
     {
         channel.player.reset (juce::roundToInt (sampleRate * 0.005));
+        channel.lowPass.reset();
+        channel.driveMix = channel.filterMix = channel.duckMix = channel.echoSend = channel.reverbSend = 0.0f;
         publish (channel);
     }
+}
+
+void Engine::setEffect (int channel, Effect effect, bool on) noexcept
+{
+    if (isChannel (channel))
+        channels[(size_t) channel].effects[(size_t) effect] = on;
+}
+
+bool Engine::hasEffect (int channel, Effect effect) const noexcept
+{
+    return isChannel (channel) && channels[(size_t) channel].effects[(size_t) effect];
+}
+
+void Engine::setFilter (int channel, float amount) noexcept
+{
+    if (isChannel (channel))
+        channels[(size_t) channel].filter = juce::jlimit (0.0f, 1.0f, amount);
+}
+
+float Engine::getFilter (int channel) const noexcept
+{
+    return isChannel (channel) ? channels[(size_t) channel].filter.load() : 1.0f;
+}
+
+void Engine::setSidechainSource (int channel) noexcept
+{
+    if (isChannel (channel))
+        sidechainSource = channel;
+}
+
+void Engine::setMasterVolume (float volume) noexcept
+{
+    masterVolume = juce::jlimit (0.0f, 1.0f, volume);
+}
+
+std::shared_ptr<const Sample> Engine::getSample (int channel) const
+{
+    const juce::ScopedLock lock (controlLock);
+    return isChannel (channel) ? channels[(size_t) channel].source : nullptr;
+}
+
+void Engine::makeBuffers (int maxBlock)
+{
+    blockSize = juce::jmax (1, maxBlock);
+
+    for (auto& channel : channels)
+        channel.bus.setSize (2, blockSize);
+
+    master.setSize (2, blockSize);
+    echoIn.setSize (2, blockSize);
+    reverbIn.setSize (2, blockSize);
+    duckCurve.assign ((size_t) blockSize, 1.0f);
 }
 
 void Engine::setSample (int channel, std::shared_ptr<const Sample> sample)
@@ -166,6 +229,11 @@ void Engine::clearChannel (int channel)
     setVolume (channel, 0.8f);
     setMuted (channel, false);
     setCutsItself (channel, false);
+
+    for (const auto effect : { Effect::drive, Effect::reverb, Effect::echo, Effect::sidechain })
+        setEffect (channel, effect, false);
+
+    setFilter (channel, 1.0f);
 }
 
 void Engine::setPattern (int newPattern) noexcept
@@ -289,7 +357,7 @@ void Engine::audition (int channel, int pitch) noexcept
     auditions.fetch_or (1u << channel);
 }
 
-void Engine::takeNewSamples (juce::AudioBuffer<float>& out) noexcept
+void Engine::takeNewSamples (int numSamples) noexcept
 {
     if (! swapLock.tryEnter())
         return;
@@ -299,7 +367,7 @@ void Engine::takeNewSamples (juce::AudioBuffer<float>& out) noexcept
         if (! channel.hasPending)
             continue;
 
-        channel.player.render (out, 0, out.getNumSamples(), channel.gain, 0.0f);   // the old sound fades out
+        channel.player.render (channel.bus, 0, numSamples, 1.0f, 0.0f);            // the old sound fades out
         channel.player.stopAll();
         channel.player.sample.swap (channel.pending);                    // freed later, on the window thread
         channel.hasPending = false;
@@ -339,6 +407,17 @@ int Engine::slideTicksAt (int patternIndex, int channel, int step) const noexcep
 
 int Engine::patternsNow (int tick, int* playingNow) noexcept
 {
+    const int limit = barLimit;
+
+    if (tick == 0 && limit > 0 && ++barsPlayed > limit)
+        finished = true;
+
+    if (finished)
+    {
+        playingBar = -1;
+        return 0;
+    }
+
     if (! songMode)
     {
         playingBar = -1;
@@ -424,6 +503,9 @@ void Engine::playTick (int tick) noexcept
 
             cut = true;
             player.start (pitch, gate);
+
+            if (c == sidechainSource.load() && ! channel.muted && channel.volume.load() > 0.0f)
+                ducker.trigger (juce::roundToInt (deviceRate * 0.003));
         };
 
         // Notes starting here, and rolls still running since an earlier step.
@@ -472,31 +554,213 @@ void Engine::playTick (int tick) noexcept
     }
 }
 
-void Engine::renderChannels (juce::AudioBuffer<float>& out, int from, int to,
-                             const float* gainAtStart, const float* gainAtEnd) noexcept
+void Engine::renderChannels (int from, int to) noexcept
 {
-    const auto length = (float) juce::jmax (1, out.getNumSamples());
+    if (to <= from)
+        return;
 
-    for (size_t c = 0; c < channels.size(); ++c)
+    for (auto& channel : channels)
+        channel.player.render (channel.bus, from, to - from, 1.0f, 1.0f);
+
+    // Back up over about a quarter of a beat, whatever the tempo.
+    const auto release = (float) (1.0 - std::exp (-1.0 / juce::jmax (1.0, deviceRate * 15.0 / bpm.load())));
+    ducker.fill (duckCurve.data() + from, to - from, release);
+}
+
+void Engine::settle (int c) noexcept
+{
+    auto& channel = channels[(size_t) c];
+    const auto switched = [&channel] (Effect effect) { return channel.effects[(size_t) effect] ? 1.0f : 0.0f; };
+
+    channel.gain = targetGain (channel);
+    channel.driveMix = switched (Effect::drive);
+    channel.echoSend = switched (Effect::echo);
+    channel.reverbSend = switched (Effect::reverb);
+    channel.duckMix = c != sidechainSource.load() ? switched (Effect::sidechain) : 0.0f;
+    channel.cutoff = channel.filter.load();
+    channel.filterMix = channel.cutoff < 1.0f ? 1.0f : 0.0f;
+}
+
+void Engine::applyEffects (Channel& channel, int numSamples) noexcept
+{
+    // Each switch fades in or out across the block, so nothing clicks.
+    const auto mixTo = [numSamples] (float& mix, float target, auto&& apply)
     {
-        // The volume moves smoothly across the whole block, however it is cut up.
-        const auto at = [&] (int sample)
+        const float step = (target - mix) / (float) numSamples;
+
+        if (mix > 0.0f || target > 0.0f)
+            for (int i = 0; i < numSamples; ++i)
+                apply (i, mix + step * (float) (i + 1));
+
+        mix = target;
+    };
+
+    float* data[2] { channel.bus.getWritePointer (0), channel.bus.getWritePointer (1) };
+
+    mixTo (channel.driveMix, channel.effects[(size_t) Effect::drive] ? 1.0f : 0.0f, [&] (int i, float m)
+    {
+        for (auto* d : data)
+            d[i] += m * (distort (d[i]) - d[i]);
+    });
+
+    const float knob = channel.filter.load();
+    const float open = knob < 1.0f ? 1.0f : 0.0f;
+
+    if (channel.filterMix <= 0.0f)
+    {
+        channel.lowPass.reset();
+        channel.cutoff = knob;
+    }
+
+    const float cutoffFrom = channel.cutoff;
+    const auto frequency = [] (float position) { return 80.0f * std::pow (250.0f, position); };   // 80 Hz .. 20 kHz
+
+    mixTo (channel.filterMix, open, [&] (int i, float m)
+    {
+        if (i % 32 == 0)                 // the knob moves smoothly too
+            channel.lowPass.set (frequency (cutoffFrom + (knob - cutoffFrom) * (float) (i + 1) / (float) numSamples),
+                                 deviceRate);
+
+        for (int c = 0; c < 2; ++c)
+            data[c][i] += m * (channel.lowPass.next (c, data[c][i]) - data[c][i]);
+    });
+
+    channel.cutoff = knob;
+}
+
+void Engine::mix (juce::AudioBuffer<float>& out, const float* gainAtStart, const float* gainAtEnd) noexcept
+{
+    const int length = out.getNumSamples();
+    const int source = sidechainSource.load();
+
+    master.clear (0, length);
+    echoIn.clear (0, length);
+    reverbIn.clear (0, length);
+
+    bool echoFed = false, reverbFed = false;
+
+    for (int c = 0; c < maxChannels; ++c)
+    {
+        auto& channel = channels[(size_t) c];
+        applyEffects (channel, length);
+
+        for (int side = 0; side < 2; ++side)
+            channel.bus.applyGainRamp (side, 0, length, gainAtStart[c], gainAtEnd[c]);
+
+        const float duck = channel.effects[(size_t) Effect::sidechain] && c != source ? 1.0f : 0.0f;
+
+        if (channel.duckMix > 0.0f || duck > 0.0f)
         {
-            return gainAtStart[c] + (gainAtEnd[c] - gainAtStart[c]) * ((float) sample / length);
+            const float step = (duck - channel.duckMix) / (float) length;
+
+            for (int side = 0; side < 2; ++side)
+            {
+                auto* d = channel.bus.getWritePointer (side);
+
+                for (int i = 0; i < length; ++i)
+                    d[i] *= 1.0f + (channel.duckMix + step * (float) (i + 1)) * (duckCurve[(size_t) i] - 1.0f);
+            }
+
+            channel.duckMix = duck;
+        }
+
+        const auto send = [&] (Effect effect, float& level, juce::AudioBuffer<float>& to, bool& fed)
+        {
+            const float target = channel.effects[(size_t) effect] ? 1.0f : 0.0f;
+
+            if (level > 0.0f || target > 0.0f)
+            {
+                for (int side = 0; side < 2; ++side)
+                    to.addFromWithRamp (side, 0, channel.bus.getReadPointer (side), length, level, target);
+
+                fed = fed || channel.bus.getMagnitude (0, length) > 0.0f;
+            }
+
+            level = target;
         };
 
-        channels[c].player.render (out, from, to - from, at (from), at (to));
+        send (Effect::echo, channel.echoSend, echoIn, echoFed);
+        send (Effect::reverb, channel.reverbSend, reverbIn, reverbFed);
+
+        for (int side = 0; side < 2; ++side)
+            master.addFrom (side, 0, channel.bus, side, 0, length);
     }
+
+    // The sends keep running while they ring, and are left alone once silent.
+    if (echoFed)
+        echoTail = juce::roundToInt (deviceRate * 8.0);
+
+    if (echoTail > 0)
+    {
+        echo.process (echoIn, master, length, 3.0 * deviceRate * 15.0 / bpm.load());
+
+        if ((echoTail -= length) <= 0)
+            echo.reset();
+    }
+
+    if (reverbFed)
+        reverbTail = juce::roundToInt (deviceRate * 6.0);
+
+    if (reverbTail > 0)
+    {
+        reverb.processStereo (reverbIn.getWritePointer (0), reverbIn.getWritePointer (1), length);
+
+        for (int side = 0; side < 2; ++side)
+            master.addFrom (side, 0, reverbIn, side, 0, length);
+
+        if ((reverbTail -= length) <= 0)
+            reverb.reset();
+    }
+
+    const float volume = masterVolume.load();
+    master.applyGainRamp (0, length, masterGain, volume);
+    masterGain = volume;
+
+    // Sounds tried out from the browser are not part of the beat: past the master fader.
+    auto& preview = channels[(size_t) previewSlot];
+
+    for (int side = 0; side < 2; ++side)
+    {
+        preview.bus.applyGainRamp (side, 0, length, gainAtStart[previewSlot], gainAtEnd[previewSlot]);
+        master.addFrom (side, 0, preview.bus, side, 0, length);
+    }
+
+    if (limiterOn)
+        limiter.process (master, length, (float) (1.0 - std::exp (-1.0 / (deviceRate * 0.08))));
+    else
+        limiter.gain = 1.0f;
+
+    for (int side = 0; side < juce::jmin (2, out.getNumChannels()); ++side)
+        out.copyFrom (side, 0, master, side, 0, length);
 }
 
 void Engine::process (juce::AudioBuffer<float>& out) noexcept
 {
+    const juce::ScopedNoDenormals noDenormals;
     out.clear();
-    takeNewSamples (out);
 
-    for (auto& channel : channels)
-        if (! channel.player.isBusy())
-            channel.gain = targetGain (channel);     // nothing sounding, so nothing to smooth
+    // A device may ask for more than it announced; the buffers hold only that much.
+    for (int done = 0; done < out.getNumSamples(); done += blockSize)
+    {
+        juce::AudioBuffer<float> part (out.getArrayOfWritePointers(), out.getNumChannels(), done,
+                                       juce::jmin (blockSize, out.getNumSamples() - done));
+        processBlock (part);
+    }
+}
+
+void Engine::processBlock (juce::AudioBuffer<float>& out) noexcept
+{
+    const int length = out.getNumSamples();
+
+    for (size_t c = 0; c < channels.size(); ++c)
+    {
+        channels[c].bus.clear (0, length);
+
+        if (! channels[c].player.isBusy())
+            settle ((int) c);                        // nothing sounding, so nothing to smooth
+    }
+
+    takeNewSamples (length);
 
     const bool nowPlaying = playing.load();
 
@@ -506,7 +770,7 @@ void Engine::process (juce::AudioBuffer<float>& out) noexcept
         {
             for (auto& channel : channels)
             {
-                channel.player.render (out, 0, out.getNumSamples(), channel.gain, 0.0f);   // down to silence
+                channel.player.render (channel.bus, 0, length, 1.0f, 0.0f);   // down to silence
                 channel.player.stopAll();
             }
         }
@@ -551,22 +815,25 @@ void Engine::process (juce::AudioBuffer<float>& out) noexcept
             clock.reset();
             songBar = startBar;
             barStarted = false;
+            barsPlayed = 0;
+            finished = false;
         }
 
         clock.setBpm (bpm.load());
 
         Hit hits[512];
-        const int count = clock.advance (out.getNumSamples(), hits, 512);
+        const int count = clock.advance (length, hits, 512);
 
         for (int i = 0; i < count; ++i)
         {
-            renderChannels (out, done, hits[i].offset, gainAtStart, gainAtEnd);
+            renderChannels (done, hits[i].offset);
             done = hits[i].offset;
             playTick (hits[i].tick);
         }
     }
 
-    renderChannels (out, done, out.getNumSamples(), gainAtStart, gainAtEnd);
+    renderChannels (done, length);
+    mix (out, gainAtStart, gainAtEnd);
 
     for (size_t c = 0; c < channels.size(); ++c)
         channels[c].gain = gainAtEnd[c];
