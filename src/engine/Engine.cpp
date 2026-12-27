@@ -48,159 +48,179 @@ void Engine::prepare (double sampleRate, int maxBlock)
     const juce::ScopedLock lock (controlLock);
     deviceRate = sampleRate;
     clock.prepare (sampleRate);
-    fadeLength = juce::jmax (1, juce::roundToInt (sampleRate * 0.005));
-    voices = {};
-    publish();
+
+    for (auto& channel : channels)
+    {
+        channel.player.reset (juce::roundToInt (sampleRate * 0.005));
+        publish (channel);
+    }
 }
 
-void Engine::setSample (std::shared_ptr<const Sample> sample)
+void Engine::setSample (int channel, std::shared_ptr<const Sample> sample)
+{
+    if (! isChannel (channel))
+        return;
+
+    const juce::ScopedLock lock (controlLock);
+    channels[(size_t) channel].source = std::move (sample);
+    publish (channels[(size_t) channel]);
+}
+
+bool Engine::hasSample (int channel) const
 {
     const juce::ScopedLock lock (controlLock);
-    source = std::move (sample);
-    publish();
+    return isChannel (channel) && channels[(size_t) channel].source != nullptr;
 }
 
-void Engine::publish()
+void Engine::publish (Channel& channel)
 {
-    auto next = resample (source, deviceRate);
+    auto next = resample (channel.source, deviceRate);
     std::shared_ptr<const Sample> old;
 
     {
         const juce::SpinLock::ScopedLockType lock (swapLock);
-        old = std::move (pending);
-        pending = std::move (next);
-        hasPending = true;
+        old = std::move (channel.pending);
+        channel.pending = std::move (next);
+        channel.hasPending = true;
     }
+}
+
+void Engine::setStep (int patternIndex, int channel, int step, bool on) noexcept
+{
+    if (! isStep (patternIndex, channel, step))
+        return;
+
+    auto& row = steps[(size_t) patternIndex][(size_t) channel];
+
+    if (on)
+        row.fetch_or (1u << step);
+    else
+        row.fetch_and (~(1u << step));
+}
+
+bool Engine::getStep (int patternIndex, int channel, int step) const noexcept
+{
+    return isStep (patternIndex, channel, step)
+        && (steps[(size_t) patternIndex][(size_t) channel].load() & (1u << step)) != 0;
+}
+
+void Engine::setPattern (int newPattern) noexcept
+{
+    if (newPattern >= 0 && newPattern < numPatterns)
+        pattern = newPattern;
+}
+
+void Engine::setVolume (int channel, float volume) noexcept
+{
+    if (isChannel (channel))
+        channels[(size_t) channel].volume = juce::jlimit (0.0f, 1.0f, volume);
+}
+
+float Engine::getVolume (int channel) const noexcept
+{
+    return isChannel (channel) ? channels[(size_t) channel].volume.load() : 0.0f;
+}
+
+void Engine::setMuted (int channel, bool muted) noexcept
+{
+    if (isChannel (channel))
+        channels[(size_t) channel].muted = muted;
+}
+
+bool Engine::isMuted (int channel) const noexcept
+{
+    return isChannel (channel) && channels[(size_t) channel].muted;
+}
+
+void Engine::setCutsItself (int channel, bool cuts) noexcept
+{
+    if (isChannel (channel))
+        channels[(size_t) channel].cutsItself = cuts;
+}
+
+void Engine::audition (int channel) noexcept
+{
+    if (isChannel (channel))
+        auditions.fetch_or (1u << channel);
+}
+
+void Engine::takeNewSamples (juce::AudioBuffer<float>& out) noexcept
+{
+    if (! swapLock.tryEnter())
+        return;
+
+    for (auto& channel : channels)
+    {
+        if (! channel.hasPending)
+            continue;
+
+        channel.player.render (out, channel.gain, channel.gain, true);   // the old sound fades out
+        channel.player.stopAll();
+        channel.player.sample.swap (channel.pending);                    // freed later, on the window thread
+        channel.hasPending = false;
+    }
+
+    swapLock.exit();
 }
 
 void Engine::process (juce::AudioBuffer<float>& out) noexcept
 {
     out.clear();
+    takeNewSamples (out);
 
-    if (swapLock.tryEnter())
-    {
-        if (hasPending)
-        {
-            render (out, true);          // the old sound fades out under the new one
-            current.swap (pending);
-            hasPending = false;
-            voices = {};
-        }
-
-        swapLock.exit();
-    }
+    for (auto& channel : channels)
+        if (! channel.player.isBusy())
+            channel.gain = targetGain (channel);     // nothing sounding, so nothing to smooth
 
     const bool nowPlaying = playing.load();
 
-    if (nowPlaying)
+    if (! nowPlaying)
+    {
+        if (wasPlaying)
+        {
+            for (auto& channel : channels)
+            {
+                channel.player.render (out, channel.gain, channel.gain, true);
+                channel.player.stopAll();
+            }
+        }
+
+        playingStep = -1;
+    }
+    else
     {
         if (! wasPlaying)
-        {
             clock.reset();
-            voices = {};
-        }
 
         clock.setBpm (bpm.load());
 
         Hit hits[64];
         const int count = clock.advance (out.getNumSamples(), hits, 64);
+        const auto& rows = steps[(size_t) pattern.load()];
 
         for (int i = 0; i < count; ++i)
-            if (hits[i].step % 4 == 0)
-                startVoice (hits[i].offset);
+        {
+            playingStep = hits[i].step;
 
-        render (out, false);
+            for (size_t c = 0; c < channels.size(); ++c)
+                if ((rows[c].load() & (1u << hits[i].step)) != 0)
+                    channels[c].player.start (hits[i].offset, channels[c].cutsItself);
+        }
     }
-    else if (wasPlaying)
+
+    const auto requested = auditions.exchange (0);
+
+    for (size_t c = 0; c < channels.size(); ++c)
     {
-        render (out, true);
-        voices = {};
+        auto& channel = channels[c];
+
+        if ((requested & (1u << c)) != 0)
+            channel.player.start (0, channel.cutsItself);
+
+        const float target = targetGain (channel);
+        channel.player.render (out, channel.gain, target, false);
+        channel.gain = target;
     }
 
     wasPlaying = nowPlaying;
-}
-
-void Engine::startVoice (int offset) noexcept
-{
-    int sounding = 0;
-    Voice* oldest = nullptr;
-    Voice* chosen = nullptr;
-
-    for (auto& voice : voices)
-    {
-        if (! voice.active)
-        {
-            if (chosen == nullptr)
-                chosen = &voice;
-        }
-        else if (voice.fadeLeft < 0)
-        {
-            ++sounding;
-
-            if (oldest == nullptr || voice.position > oldest->position)
-                oldest = &voice;
-        }
-    }
-
-    // Over the limit: the longest-playing voice fades out instead of being cut.
-    if (sounding >= maxSounding)
-    {
-        oldest->fadeAt = offset;
-        oldest->fadeLeft = fadeLength;
-    }
-
-    if (chosen == nullptr)
-        chosen = oldest;
-
-    *chosen = { 0, offset, true };
-}
-
-void Engine::render (juce::AudioBuffer<float>& out, bool fadeOut) noexcept
-{
-    if (current == nullptr)
-        return;
-
-    const auto& audio = current->audio;
-    const int blockLength = out.getNumSamples();
-
-    for (auto& voice : voices)
-    {
-        if (! voice.active)
-            continue;
-
-        const bool fading = voice.fadeLeft >= 0;
-        const int length = juce::jmin (blockLength - voice.delay, audio.getNumSamples() - voice.position);
-        const int full = fading ? juce::jlimit (0, length, voice.fadeAt - voice.delay) : length;
-        const int faded = fading ? juce::jmin (length - full, voice.fadeLeft) : 0;
-
-        const float level = fading ? (float) voice.fadeLeft / (float) fadeLength : 1.0f;
-        const float endLevel = fading ? (float) (voice.fadeLeft - faded) / (float) fadeLength : 1.0f;
-
-        for (int ch = 0; ch < out.getNumChannels(); ++ch)
-        {
-            const auto* data = audio.getReadPointer (juce::jmin (ch, audio.getNumChannels() - 1), voice.position);
-
-            if (fadeOut)    // stopping or swapping: the whole block goes down to silence
-            {
-                out.addFromWithRamp (ch, voice.delay, data, full + faded, level, 0.0f);
-                continue;
-            }
-
-            out.addFrom (ch, voice.delay, data, full);
-
-            if (faded > 0)
-                out.addFromWithRamp (ch, voice.delay + full, data + full, faded, level, endLevel);
-        }
-
-        voice.position += full + faded;
-        voice.delay = 0;
-        voice.active = voice.position < audio.getNumSamples();
-
-        if (fading)
-        {
-            voice.fadeAt = 0;
-            voice.fadeLeft -= faded;
-            voice.active = voice.active && voice.fadeLeft > 0;
-        }
-    }
 }

@@ -65,6 +65,18 @@ namespace
         return sample;
     }
 
+    constexpr float half = Engine::headroom;     // what a full-volume channel is scaled by
+
+    // Channel 0 at full volume with a hit on every beat.
+    void beat (Engine& engine, std::shared_ptr<const Sample> sample)
+    {
+        engine.setVolume (0, 1.0f);
+        engine.setSample (0, std::move (sample));
+
+        for (int step = 0; step < Engine::numSteps; step += 4)
+            engine.setStep (0, 0, step, true);
+    }
+
     juce::AudioBuffer<float> render (Engine& engine, int numSamples)
     {
         juce::AudioBuffer<float> out (2, numSamples);
@@ -94,7 +106,7 @@ struct EngineTests : juce::UnitTest
         {
             Engine e;
             e.prepare (48000, 512);
-            e.setSample (makeSample (48000, 1, 0.8f, true));
+            beat (e, makeSample (48000, 1, 0.8f, true));
 
             juce::AudioBuffer<float> out (2, 512);
             for (int ch = 0; ch < 2; ++ch)
@@ -108,14 +120,14 @@ struct EngineTests : juce::UnitTest
         {
             Engine e;
             e.prepare (48000, 24001);
-            e.setSample (makeSample (48000, 1, 0.8f, true));
+            beat (e, makeSample (48000, 1, 0.8f, true));
             e.setBpm (120);
             e.setPlaying (true);
             const auto out = render (e, 24001);
 
-            expectWithinAbsoluteError (out.getSample (0, 0), 0.8f, 0.001f);
-            expectWithinAbsoluteError (out.getSample (1, 0), 0.8f, 0.001f);
-            expectWithinAbsoluteError (out.getSample (0, 24000), 0.8f, 0.001f);
+            expectWithinAbsoluteError (out.getSample (0, 0), 0.8f * half, 0.001f);
+            expectWithinAbsoluteError (out.getSample (1, 0), 0.8f * half, 0.001f);
+            expectWithinAbsoluteError (out.getSample (0, 24000), 0.8f * half, 0.001f);
             expectEquals (countLouderThan (out, 0.001f), 2);
         }
 
@@ -127,7 +139,7 @@ struct EngineTests : juce::UnitTest
             for (auto* e : { &whole, &pieces })
             {
                 e->prepare (48000, 24064);
-                e->setSample (sample);
+                beat (*e, sample);
                 e->setBpm (120);
                 e->setPlaying (true);
             }
@@ -145,38 +157,162 @@ struct EngineTests : juce::UnitTest
             expectEquals (difference, 0.0f);
         }
 
+        beginTest ("four channels play their own steps and add up");
+        {
+            Engine e;
+            e.prepare (48000, 24001);
+            e.setBpm (120);                              // 6000 samples per step
+
+            for (int ch = 0; ch < 4; ++ch)
+            {
+                e.setVolume (ch, 1.0f);
+                e.setSample (ch, makeSample (48000, 1, 0.1f * (float) (ch + 1), true));
+                e.setStep (0, ch, 0, true);
+                e.setStep (0, ch, ch, true);
+            }
+
+            e.setPlaying (true);
+            const auto out = render (e, 24001);
+
+            expectWithinAbsoluteError (out.getSample (0, 0), 1.0f * half, 0.001f);
+            expectWithinAbsoluteError (out.getSample (0, 6000), 0.2f * half, 0.001f);
+            expectWithinAbsoluteError (out.getSample (0, 12000), 0.3f * half, 0.001f);
+            expectWithinAbsoluteError (out.getSample (0, 18000), 0.4f * half, 0.001f);
+            expectEquals (countLouderThan (out, 0.001f), 4);
+        }
+
+        beginTest ("steps and patterns can change while playing");
+        {
+            Engine e;
+            e.prepare (48000, 6000);
+            e.setBpm (120);
+            e.setVolume (0, 1.0f);
+            e.setSample (0, makeSample (48000, 1, 0.8f, true));
+            e.setStep (0, 0, 0, true);
+            e.setStep (1, 0, 3, true);
+            e.setPlaying (true);
+
+            expect (render (e, 6000).getSample (0, 0) > 0.3f);          // step 0
+            e.setStep (0, 0, 1, true);
+            expect (render (e, 6000).getSample (0, 0) > 0.3f);          // step 1, added just now
+            e.setStep (0, 0, 2, true);
+            e.setStep (0, 0, 2, false);
+            expectEquals (render (e, 6000).getMagnitude (0, 6000), 0.0f);
+            e.setPattern (1);
+            expect (render (e, 6000).getSample (0, 0) > 0.3f);          // step 3 of pattern 2
+        }
+
+        beginTest ("steps outside the grid are ignored");
+        {
+            Engine e;
+            e.setStep (0, 0, 16, true);
+            e.setStep (4, 0, 0, true);
+            e.setStep (0, 5, 0, true);
+            e.setStep (-1, -1, -1, true);
+            expect (! e.getStep (0, 0, 16));
+            expect (! e.getStep (4, 0, 0));
+
+            for (int step = 0; step < 16; ++step)
+                expect (! e.getStep (0, 0, step));
+        }
+
+        beginTest ("mute and volume change the level without a click");
+        {
+            Engine e;
+            e.prepare (48000, 512);
+            beat (e, makeSample (48000, 48000, 0.8f, false));
+            e.setPlaying (true);
+            render (e, 512);
+
+            float last = 0.8f * half;
+            e.setVolume (0, 0.5f);
+            auto out = render (e, 512);
+            expectLessThan (biggestStep (out, last), 0.01f);
+            expectWithinAbsoluteError (out.getSample (0, 511), 0.4f * half, 0.01f);
+
+            e.setMuted (0, true);
+            out = render (e, 512);
+            expectLessThan (biggestStep (out, last), 0.01f);
+            expectEquals (render (e, 512).getMagnitude (0, 512), 0.0f);
+            expect (e.isMuted (0));
+        }
+
+        beginTest ("an audition plays once while stopped");
+        {
+            Engine e;
+            e.prepare (48000, 512);
+            e.setVolume (2, 1.0f);
+            e.setSample (2, makeSample (48000, 1, 0.8f, true));
+            e.audition (2);
+
+            expectWithinAbsoluteError (render (e, 512).getSample (0, 0), 0.8f * half, 0.001f);
+            expectEquals (render (e, 512).getMagnitude (0, 512), 0.0f);
+        }
+
+        beginTest ("the playing step is reported, and -1 when stopped");
+        {
+            Engine e;
+            e.prepare (48000, 6000);
+            e.setBpm (120);
+            expectEquals (e.getPlayingStep(), -1);
+            e.setPlaying (true);
+            render (e, 6000);
+            expectEquals (e.getPlayingStep(), 0);
+            render (e, 6000);
+            expectEquals (e.getPlayingStep(), 1);
+            e.setPlaying (false);
+            render (e, 6000);
+            expectEquals (e.getPlayingStep(), -1);
+        }
+
+        beginTest ("a channel that cuts itself does not pile up");
+        {
+            Engine e;
+            e.prepare (48000, 12000);
+            e.setBpm (120);
+            beat (e, makeSwell (48000, 0.4f));
+            e.setStep (0, 0, 1, true);
+            e.setCutsItself (0, true);
+            e.setPlaying (true);
+
+            float last = 0.0f;
+            const auto out = render (e, 12000);
+            expectLessThan (biggestStep (out, last), 0.01f);
+            expectLessThan (out.getMagnitude (0, 12000), 0.41f * half);
+        }
+
         beginTest ("a 48 kHz sample keeps its length on a 44.1 kHz card");
         {
             Engine e;
             e.prepare (44100, 22050);
-            e.setSample (makeSample (48000, 4800, 0.5f, false));
+            beat (e, makeSample (48000, 4800, 0.8f, false));
             e.setBpm (60);
             e.setPlaying (true);
-            expectWithinAbsoluteError (countLouderThan (render (e, 22050), 0.25f), 4410, 2);
+            expectWithinAbsoluteError (countLouderThan (render (e, 22050), 0.2f), 4410, 2);
         }
 
         beginTest ("changing the device rate resamples from the original file");
         {
             Engine e;
-            e.setSample (makeSample (48000, 4800, 0.5f, false));   // before the device is known
+            beat (e, makeSample (48000, 4800, 0.8f, false));   // before the device is known
             e.prepare (48000, 22050);
             e.prepare (44100, 22050);
             e.setBpm (60);
             e.setPlaying (true);
-            expectWithinAbsoluteError (countLouderThan (render (e, 22050), 0.25f), 4410, 2);
+            expectWithinAbsoluteError (countLouderThan (render (e, 22050), 0.2f), 4410, 2);
         }
 
         beginTest ("stopping fades out and then stays silent");
         {
             Engine e;
             e.prepare (48000, 512);
-            e.setSample (makeSample (48000, 48000, 0.5f, false));
+            beat (e, makeSample (48000, 48000, 0.5f, false));
             e.setPlaying (true);
             render (e, 512);
             e.setPlaying (false);
 
             const auto fade = render (e, 512);
-            expect (std::abs (fade.getSample (0, 0)) > 0.4f);
+            expect (std::abs (fade.getSample (0, 0)) > 0.4f * half);
             expect (std::abs (fade.getSample (0, 511)) < 0.01f);
             expectEquals (render (e, 512).getMagnitude (0, 512), 0.0f);
         }
@@ -248,7 +384,7 @@ struct EngineTests : juce::UnitTest
         {
             Engine e;
             e.prepare (48000, 512);
-            e.setSample (makeSwell (6 * 48000, 0.1f));   // longer than 8 beats at 200 BPM
+            beat (e, makeSwell (6 * 48000, 0.1f));   // longer than 8 beats at 200 BPM
             e.setBpm (200);
             e.setPlaying (true);
 
@@ -262,22 +398,22 @@ struct EngineTests : juce::UnitTest
             }
 
             expectLessThan (step, 0.01f);
-            expectLessThan (loudest, 0.91f);             // still only eight voices plus the fading one
-            expectWithinAbsoluteError (last, 0.8f, 0.01f);
+            expectLessThan (loudest, 0.91f * half);      // still only eight voices plus the fading one
+            expectWithinAbsoluteError (last, 0.8f * half, 0.01f);
         }
 
         beginTest ("loading another sound while playing fades the old one");
         {
             Engine e;
             e.prepare (48000, 512);
-            e.setSample (makeSample (48000, 48000, 0.5f, false));
+            beat (e, makeSample (48000, 48000, 0.5f, false));
             e.setPlaying (true);
             render (e, 512);
-            e.setSample (makeSample (48000, 1, 0.001f, true));
+            e.setSample (0, makeSample (48000, 1, 0.001f, true));
 
-            float last = 0.5f;
+            float last = 0.5f * half;
             const auto out = render (e, 512);
-            expect (out.getSample (0, 0) > 0.4f);
+            expect (out.getSample (0, 0) > 0.4f * half);
             expectLessThan (biggestStep (out, last), 0.01f);
             expectEquals (render (e, 512).getMagnitude (0, 512), 0.0f);
         }

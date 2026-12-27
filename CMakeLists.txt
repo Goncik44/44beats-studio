@@ -16,6 +16,7 @@ FetchContent_MakeAvailable(JUCE)
 
 # Sources shared by the app and the tests. Later tasks append here.
 set(ENGINE_SOURCES
+    src/engine/ChannelPlayer.cpp
     src/engine/Clock.cpp
     src/engine/DeviceKeeper.cpp
     src/engine/Engine.cpp

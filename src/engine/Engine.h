@@ -2,54 +2,89 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <array>
 #include <atomic>
+#include "ChannelPlayer.h"
 #include "Clock.h"
 #include "SampleLoader.h"
 
-/** Plays one sample on every beat. process() runs on the audio thread and never
-    allocates, frees, waits or touches the disk; everything else is for the window thread. */
+/** The channel rack as sound: five channels, four patterns of sixteen steps.
+    process() runs on the audio thread and never allocates, frees, waits or
+    touches the disk; everything else is for the window thread. The patterns and
+    channel settings live here, so the window always shows what is playing. */
 class Engine
 {
 public:
-    void prepare (double sampleRate, int maxBlock);    // only while process() is not running
-    void setSample (std::shared_ptr<const Sample> sample);
-    void setPlaying (bool shouldPlay) noexcept   { playing = shouldPlay; }
-    bool isPlaying() const noexcept              { return playing; }
-    void setBpm (double newBpm) noexcept         { bpm = newBpm; }
+    static constexpr int numChannels = 5;
+    static constexpr int numPatterns = 4;
+    static constexpr int numSteps = 16;
+    static constexpr float headroom = 0.5f;            // room for channels adding up, until the mixer
 
+    void prepare (double sampleRate, int maxBlock);    // only while process() is not running
     void process (juce::AudioBuffer<float>& out) noexcept;
 
+    void setSample (int channel, std::shared_ptr<const Sample> sample);
+    bool hasSample (int channel) const;
+
+    void setStep (int pattern, int channel, int step, bool on) noexcept;
+    bool getStep (int pattern, int channel, int step) const noexcept;
+    void setPattern (int newPattern) noexcept;
+    int getPattern() const noexcept                    { return pattern; }
+
+    void setVolume (int channel, float volume) noexcept;       // 0..1
+    float getVolume (int channel) const noexcept;
+    void setMuted (int channel, bool muted) noexcept;
+    bool isMuted (int channel) const noexcept;
+    void setCutsItself (int channel, bool cuts) noexcept;
+
+    void audition (int channel) noexcept;              // plays the channel once, even when stopped
+
+    void setPlaying (bool shouldPlay) noexcept         { playing = shouldPlay; }
+    bool isPlaying() const noexcept                    { return playing; }
+    void setBpm (double newBpm) noexcept               { bpm = newBpm; }
+    int getPlayingStep() const noexcept                { return playingStep; }   // -1 when stopped
+
 private:
-    struct Voice
+    struct Channel
     {
-        int position = 0;      // next sample to play
-        int delay = 0;         // samples into the current block before it starts
-        bool active = false;
-        int fadeAt = 0;        // samples into the current block where its fade starts
-        int fadeLeft = -1;     // samples of fade still to play, -1 while at full level
+        std::shared_ptr<const Sample> source;          // window thread: as loaded from disk
+        std::shared_ptr<const Sample> pending;         // handover to the audio thread
+        bool hasPending = false;
+
+        std::atomic<float> volume { 0.8f };
+        std::atomic<bool> muted { false };
+        std::atomic<bool> cutsItself { false };
+
+        ChannelPlayer player;                          // audio thread
+        float gain = 0.0f;                             // audio thread: level used last block
     };
 
-    void publish();                                    // hands the source, at device rate, to the audio thread
-    void startVoice (int offset) noexcept;
-    void render (juce::AudioBuffer<float>& out, bool fadeOut) noexcept;
+    static bool isChannel (int channel) noexcept       { return channel >= 0 && channel < numChannels; }
+    static bool isStep (int pattern, int channel, int step) noexcept
+    {
+        return pattern >= 0 && pattern < numPatterns && isChannel (channel) && step >= 0 && step < numSteps;
+    }
 
-    // window thread
-    juce::CriticalSection controlLock;
-    std::shared_ptr<const Sample> source;              // as loaded from disk
+    static float targetGain (const Channel& channel) noexcept
+    {
+        return channel.muted ? 0.0f : channel.volume.load() * headroom;
+    }
+
+    void publish (Channel&);                           // hands the source, at device rate, to the audio thread
+    void takeNewSamples (juce::AudioBuffer<float>& out) noexcept;
+
+    juce::CriticalSection controlLock;                 // window thread
     double deviceRate = 0.0;
 
-    // handover: the audio thread only swaps, so old buffers are freed on the window thread
-    juce::SpinLock swapLock;
-    std::shared_ptr<const Sample> pending;
-    bool hasPending = false;
+    juce::SpinLock swapLock;                           // the audio thread only tries it, and only swaps
 
-    // audio thread
-    std::shared_ptr<const Sample> current;
-    static constexpr int maxSounding = 8;
-    std::array<Voice, 2 * maxSounding> voices {};      // the second half holds voices fading out
-    int fadeLength = 1;
-    Clock clock;
+    std::array<Channel, numChannels> channels;
+    std::array<std::array<std::atomic<unsigned>, numChannels>, numPatterns> steps {};   // one bit per step
+    std::atomic<int> pattern { 0 };
+    std::atomic<unsigned> auditions { 0 };             // one bit per channel
+
+    Clock clock;                                       // audio thread
     bool wasPlaying = false;
 
     std::atomic<bool> playing { false };
     std::atomic<double> bpm { 140.0 };
+    std::atomic<int> playingStep { -1 };
 };
