@@ -36,6 +36,7 @@ set(TEST_SOURCES
     tests/ClockTests.cpp
     tests/DeviceTests.cpp
     tests/EngineTests.cpp
+    tests/InstrumentTests.cpp
     tests/EffectsTests.cpp
     tests/LoaderTests.cpp
     tests/MixerTests.cpp

@@ -7,6 +7,7 @@
 #include "ChannelPlayer.h"
 #include "Clock.h"
 #include "Effects.h"
+#include "Instrument.h"
 #include "SampleLoader.h"
 
 enum class NoteType { normal, slide, roll2, roll3, roll4 };
@@ -42,6 +43,11 @@ public:
 
     void setSample (int channel, std::shared_ptr<const Sample> sample);
     bool hasSample (int channel) const;
+
+    /** A channel has a sample or an instrument; setting one drops the other. */
+    void setInstrument (int channel, std::shared_ptr<Instrument>);
+    std::shared_ptr<Instrument> getInstrument (int channel) const;
+    bool hasSound (int channel) const;                                     // either of the two
 
     void setStep (int pattern, int channel, int step, bool on) noexcept;   // rack view of the notes
     bool getStep (int pattern, int channel, int step) const noexcept;
@@ -110,6 +116,9 @@ public:
     int getPlayingStep() const noexcept                { return playingStep; }   // -1 when stopped
 
 private:
+    static constexpr int numPitches = maxPitch - minPitch + 1;
+    static constexpr int middleNote = 60;              // the MIDI note a pitch of 0 plays
+
     struct Channel
     {
         std::shared_ptr<const Sample> source;          // window thread: as loaded from disk
@@ -124,6 +133,14 @@ private:
         std::atomic<float> filter { 1.0f };
 
         ChannelPlayer player;                          // audio thread
+
+        std::shared_ptr<Instrument> synth;             // window thread
+        std::shared_ptr<Instrument> pendingSynth;      // handover, and where the old one waits to be freed
+        bool hasPendingSynth = false;
+        std::shared_ptr<Instrument> activeSynth;       // audio thread
+        juce::MidiBuffer midi;                         // this block's notes for it
+        std::array<int, numPitches> held {};           // ticks left of each sounding note, 0 = silent
+        std::array<int, numPitches> tried {};          // samples left of a tried-out note, plus one
         float gain = 0.0f;                             // audio thread: level used last block
 
         // Audio thread: the channel's own path through the mixer.
@@ -138,8 +155,6 @@ private:
     {
         return pattern >= 0 && pattern < numPatterns && isChannel (channel) && step >= 0 && step < numSteps;
     }
-
-    static constexpr int numPitches = maxPitch - minPitch + 1;
 
     /** One note packed into a number, 0 for none, so the audio thread can read it at any time. */
     using Cell = std::atomic<unsigned>;
@@ -158,7 +173,13 @@ private:
     }
 
     bool hasNotes (int pattern, int channel) const noexcept;
-    void playTick (int tick) noexcept;                 // audio thread
+    void playTick (int tick, int offset) noexcept;     // audio thread; offset into the block
+    static void noteOn (Channel&, int pitch, int offset, int ticks) noexcept;
+    static void noteOff (Channel&, int pitch, int offset) noexcept;
+    static void releaseTried (Channel&, int offset) noexcept;
+    static void releaseAll (Channel&, int offset) noexcept;
+    void playInstruments (int numSamples, const Transport&) noexcept;
+    void handOver (Channel&);                          // the channel's instrument, to the audio thread
     int patternsNow (int tick, int* playingNow) noexcept;   // audio thread: which patterns sound
     int slideTicksAt (int pattern, int channel, int step) const noexcept;   // -1: a new note starts
     void renderChannels (int from, int to) noexcept;   // voices into the buses, ducking into duckCurve
@@ -194,6 +215,8 @@ private:
     float limiterMix = 1.0f;
     int reverbTail = 0, echoTail = 0;                  // samples still ringing
     int barsPlayed = 0;
+    double quarters = 0.0;                             // audio thread: the song position for instruments
+    juce::AudioBuffer<float> synthOut;
 
     juce::CriticalSection controlLock;                 // window thread
     double deviceRate = 0.0;

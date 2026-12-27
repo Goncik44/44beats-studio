@@ -1,5 +1,6 @@
 #include "Engine.h"
 #include <algorithm>
+#include <cmath>
 
 namespace
 {
@@ -67,7 +68,20 @@ void Engine::prepare (double sampleRate, int maxBlock)
         channel.lowPass.reset();
         channel.driveMix = channel.filterMix = channel.duckMix = channel.echoSend = channel.reverbSend = 0.0f;
         publish (channel);
+
+        if (channel.synth != nullptr)
+            channel.synth->prepare (sampleRate, blockSize);
+
+        channel.activeSynth = channel.synth;           // process() is not running
+        channel.pendingSynth = nullptr;
+        channel.hasPendingSynth = false;
+        channel.held.fill (0);
+        channel.tried.fill (0);
+        channel.midi.clear();
     }
+
+    for (int c = 0; c < maxChannels; ++c)
+        settle (c);
 }
 
 void Engine::setEffect (int channel, Effect effect, bool on) noexcept
@@ -123,8 +137,12 @@ void Engine::makeBuffers (int maxBlock)
     blockSize = juce::jmax (1, maxBlock);
 
     for (auto& channel : channels)
+    {
         channel.bus.setSize (2, blockSize);
+        channel.midi.ensureSize (4096);                // notes are added without allocating
+    }
 
+    synthOut.setSize (2, blockSize);
     master.setSize (2, blockSize);
     echoIn.setSize (2, blockSize);
     reverbIn.setSize (2, blockSize);
@@ -138,6 +156,10 @@ void Engine::setSample (int channel, std::shared_ptr<const Sample> sample)
         return;
 
     const juce::ScopedLock lock (controlLock);
+
+    if (sample != nullptr)
+        setInstrument (channel, nullptr);
+
     channels[(size_t) channel].source = std::move (sample);
     publish (channels[(size_t) channel]);
 }
@@ -146,6 +168,56 @@ bool Engine::hasSample (int channel) const
 {
     const juce::ScopedLock lock (controlLock);
     return isChannel (channel) && channels[(size_t) channel].source != nullptr;
+}
+
+void Engine::setInstrument (int index, std::shared_ptr<Instrument> instrument)
+{
+    if (! isChannel (index))
+        return;
+
+    const juce::ScopedLock lock (controlLock);
+    auto& channel = channels[(size_t) index];
+
+    if (instrument == channel.synth)
+        return;
+
+    if (instrument != nullptr)
+    {
+        if (deviceRate > 0.0)
+            instrument->prepare (deviceRate, blockSize);       // before the audio thread can see it
+
+        if (channel.source != nullptr)
+        {
+            channel.source = nullptr;
+            publish (channel);
+        }
+    }
+
+    channel.synth = std::move (instrument);
+    handOver (channel);
+}
+
+std::shared_ptr<Instrument> Engine::getInstrument (int channel) const
+{
+    const juce::ScopedLock lock (controlLock);
+    return isChannel (channel) ? channels[(size_t) channel].synth : nullptr;
+}
+
+bool Engine::hasSound (int channel) const
+{
+    return hasSample (channel) || getInstrument (channel) != nullptr;
+}
+
+void Engine::handOver (Channel& channel)
+{
+    std::shared_ptr<Instrument> old;                   // destroyed here, never on the audio thread
+
+    {
+        const juce::SpinLock::ScopedLockType lock (swapLock);
+        old = std::move (channel.pendingSynth);
+        channel.pendingSynth = channel.synth;
+        channel.hasPendingSynth = true;
+    }
 }
 
 void Engine::publish (Channel& channel)
@@ -237,6 +309,7 @@ void Engine::clearChannel (int channel)
             setStep (p, channel, step, false);
 
     setSample (channel, nullptr);
+    setInstrument (channel, nullptr);
     setVolume (channel, 0.8f);
     setMuted (channel, false);
     setCutsItself (channel, false);
@@ -323,7 +396,7 @@ bool Engine::somethingToHear() const
     }
 
     for (int c = 0; c < maxChannels; ++c)
-        if (hasSample (c))
+        if (hasSound (c))
             for (int p = 0; p < numPatterns; ++p)
                 if (used[(size_t) p] && hasNotes (p, c))
                     return true;
@@ -373,8 +446,19 @@ void Engine::takeNewSamples (int numSamples) noexcept
     if (! swapLock.tryEnter())
         return;
 
-    for (auto& channel : channels)
+    for (int c = 0; c <= maxChannels; ++c)
     {
+        auto& channel = channels[(size_t) c];
+
+        if (channel.hasPendingSynth)
+        {
+            channel.activeSynth.swap (channel.pendingSynth);   // the old one is freed on the window thread
+            channel.hasPendingSynth = false;
+            channel.held.fill (0);                             // those notes were the old one's
+            channel.tried.fill (0);
+            settle (c);
+        }
+
         if (! channel.hasPending)
             continue;
 
@@ -466,7 +550,65 @@ int Engine::patternsNow (int tick, int* playingNow) noexcept
     return count;
 }
 
-void Engine::playTick (int tick) noexcept
+void Engine::noteOff (Channel& channel, int pitch, int offset) noexcept
+{
+    const auto i = (size_t) (pitch - minPitch);
+    channel.held[i] = channel.tried[i] = 0;
+    channel.midi.addEvent (juce::MidiMessage::noteOff (1, middleNote + pitch), offset);
+}
+
+void Engine::noteOn (Channel& channel, int pitch, int offset, int ticks) noexcept
+{
+    const auto i = (size_t) (pitch - minPitch);
+
+    if (channel.held[i] > 0 || channel.tried[i] > 0)
+        noteOff (channel, pitch, offset);                  // released before it starts again
+
+    channel.midi.addEvent (juce::MidiMessage::noteOn (1, middleNote + pitch, (juce::uint8) 100), offset);
+    channel.held[i] = ticks;
+}
+
+void Engine::releaseTried (Channel& channel, int offset) noexcept
+{
+    for (int pitch = minPitch; pitch <= maxPitch; ++pitch)
+        if (channel.tried[(size_t) (pitch - minPitch)] > 0)
+            noteOff (channel, pitch, offset);
+}
+
+void Engine::releaseAll (Channel& channel, int offset) noexcept
+{
+    for (int pitch = minPitch; pitch <= maxPitch; ++pitch)
+        if (channel.held[(size_t) (pitch - minPitch)] > 0 || channel.tried[(size_t) (pitch - minPitch)] > 0)
+            noteOff (channel, pitch, offset);
+}
+
+void Engine::playInstruments (int numSamples, const Transport& transport) noexcept
+{
+    for (int c = 0; c < maxChannels; ++c)
+    {
+        auto& channel = channels[(size_t) c];
+
+        if (channel.activeSynth == nullptr)
+            continue;
+
+        juce::AudioBuffer<float> out (synthOut.getArrayOfWritePointers(), 2, numSamples);
+        out.clear();
+        channel.activeSynth->process (out, channel.midi, transport);
+
+        for (int side = 0; side < 2; ++side)
+        {
+            auto* data = out.getWritePointer (side);
+
+            for (int i = 0; i < numSamples; ++i)           // a broken plugin must not poison the echo
+                if (! std::isfinite (data[i]))
+                    data[i] = 0.0f;
+
+            channel.bus.addFrom (side, 0, data, numSamples);
+        }
+    }
+}
+
+void Engine::playTick (int tick, int offset) noexcept
 {
     const int step = tick / Clock::ticksPerStep;
     const bool onTheStep = tick % Clock::ticksPerStep == 0;
@@ -502,18 +644,32 @@ void Engine::playTick (int tick) noexcept
 
         player.tick();                                     // notes with a length run out
 
-        if (player.sample == nullptr)
+        for (int pitch = minPitch; pitch <= maxPitch; ++pitch)
+            if (auto& left = channel.held[(size_t) (pitch - minPitch)]; left > 0 && --left == 0)
+                noteOff (channel, pitch, offset);
+
+        const bool instrument = channel.activeSynth != nullptr;
+
+        if (player.sample == nullptr && ! instrument)
             continue;
 
         bool cut = false;                                  // notes starting together do not cut each other
 
-        const auto hit = [&] (int pitch, int gate)
+        // gate: ticks a sample may sound (0 = all of it); noteTicks: how long an instrument's note is.
+        const auto hit = [&] (int pitch, int gate, int noteTicks)
         {
-            if (channel.cutsItself && ! cut)
-                player.cut();
+            if (instrument)
+            {
+                noteOn (channel, pitch, offset, noteTicks > 0 ? noteTicks : Clock::ticksPerStep);
+            }
+            else
+            {
+                if (channel.cutsItself && ! cut)
+                    player.cut();
 
-            cut = true;
-            player.start (pitch, gate);
+                cut = true;
+                player.start (pitch, gate);
+            }
 
             if (c == sidechainSource.load() && ! channel.muted && channel.volume.load() > 0.0f)
                 ducker.trigger (juce::roundToInt (deviceRate * 0.003));
@@ -532,7 +688,7 @@ void Engine::playTick (int tick) noexcept
                     if (note->type == NoteType::normal)
                     {
                         if (from == step && onTheStep)
-                            hit (pitch, note->length * Clock::ticksPerStep);
+                            hit (pitch, note->length * Clock::ticksPerStep, note->length * Clock::ticksPerStep);
                     }
                     else if (note->type != NoteType::slide)
                     {
@@ -541,7 +697,7 @@ void Engine::playTick (int tick) noexcept
                         const int end = (from + juce::jmax (1, note->length)) * Clock::ticksPerStep;
 
                         if (tick < end && (tick - from * Clock::ticksPerStep) % every == 0)
-                            hit (pitch, note->length == 0 ? 0 : end - tick);
+                            hit (pitch, note->length == 0 ? 0 : end - tick, every);
                     }
                 }
 
@@ -560,7 +716,7 @@ void Engine::playTick (int tick) noexcept
                 const int ticks = juce::jmax (1, note->length) * Clock::ticksPerStep;
 
                 if (! player.slide (pitch, ticks, juce::roundToInt (ticks * clock.samplesPerTick())))
-                    hit (pitch, note->length * Clock::ticksPerStep);
+                    hit (pitch, note->length * Clock::ticksPerStep, ticks);
             }
     }
 }
@@ -795,8 +951,10 @@ void Engine::processBlock (juce::AudioBuffer<float>& out) noexcept
     for (size_t c = 0; c < channels.size(); ++c)
     {
         channels[c].bus.clear (0, length);
+        channels[c].midi.clear();
 
-        if (! channels[c].player.isBusy())
+        // An instrument may be sounding without us knowing, so its switches always fade.
+        if (! channels[c].player.isBusy() && channels[c].activeSynth == nullptr)
             settle ((int) c);                        // nothing sounding, so nothing to smooth
     }
 
@@ -812,6 +970,7 @@ void Engine::processBlock (juce::AudioBuffer<float>& out) noexcept
             {
                 channel.player.render (channel.bus, 0, length, 1.0f, 0.0f);   // down to silence
                 channel.player.stopAll();
+                releaseAll (channel, 0);
             }
         }
 
@@ -827,15 +986,38 @@ void Engine::processBlock (juce::AudioBuffer<float>& out) noexcept
 
     if (requested != 0 || starting || silence)
         for (auto& channel : channels)
+        {
             channel.player.fadePreviews();
+            releaseTried (channel, 0);
+        }
 
     for (size_t c = 0; c < (size_t) maxChannels; ++c)
         if ((requested & (1u << c)) != 0)
         {
+            if (channels[c].activeSynth != nullptr)
+            {
+                const int pitch = auditionPitch[c].load();
+                noteOn (channels[c], pitch, 0, 0);
+                channels[c].tried[(size_t) (pitch - minPitch)] = juce::roundToInt (deviceRate * 0.4) + 1;
+                continue;
+            }
+
             if (channels[c].cutsItself)
                 channels[c].player.cut();
 
             channels[c].player.start (auditionPitch[c].load(), 0, true);
+        }
+
+    // Tried-out notes end by themselves.
+    for (size_t c = 0; c < (size_t) maxChannels; ++c)
+        for (int pitch = minPitch; pitch <= maxPitch; ++pitch)
+        {
+            auto& left = channels[c].tried[(size_t) (pitch - minPitch)];
+
+            if (left > length)
+                left -= length;
+            else if (left > 0)
+                noteOff (channels[c], pitch, left - 1);
         }
 
     float gainAtStart[maxChannels + 1], gainAtEnd[maxChannels + 1];
@@ -857,6 +1039,7 @@ void Engine::processBlock (juce::AudioBuffer<float>& out) noexcept
             barStarted = false;
             barsPlayed = 0;
             finished = false;
+            quarters = 0.0;
         }
 
         clock.setBpm (bpm.load());
@@ -868,11 +1051,16 @@ void Engine::processBlock (juce::AudioBuffer<float>& out) noexcept
         {
             renderChannels (done, hits[i].offset);
             done = hits[i].offset;
-            playTick (hits[i].tick);
+            playTick (hits[i].tick, done);
         }
     }
 
     renderChannels (done, length);
+    playInstruments (length, { bpm.load(), nowPlaying, quarters });
+
+    if (nowPlaying)
+        quarters += length * bpm.load() / (60.0 * juce::jmax (1.0, deviceRate));
+
     mix (out, gainAtStart, gainAtEnd);
 
     for (size_t c = 0; c < channels.size(); ++c)
