@@ -1,0 +1,44 @@
+cmake_minimum_required(VERSION 3.22)
+project(Studio44beats VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(MSVC)
+    add_compile_options(/utf-8)
+endif()
+
+include(FetchContent)
+FetchContent_Declare(JUCE
+    GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+    GIT_TAG 9.0.7
+    GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(JUCE)
+
+# Sources shared by the app and the tests. Later tasks append here.
+set(ENGINE_SOURCES)
+
+juce_add_gui_app(Studio
+    PRODUCT_NAME "44beats studio"
+    COMPANY_NAME "44beats")
+target_sources(Studio PRIVATE src/Main.cpp ${ENGINE_SOURCES})
+target_include_directories(Studio PRIVATE src)
+target_compile_definitions(Studio PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(Studio
+    PRIVATE
+        juce::juce_audio_utils
+        juce::juce_gui_basics
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags
+        juce::juce_recommended_warning_flags)
+
+juce_add_console_app(Tests)
+target_sources(Tests PRIVATE tests/TestMain.cpp ${ENGINE_SOURCES})
+target_include_directories(Tests PRIVATE src)
+target_compile_definitions(Tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(Tests
+    PRIVATE
+        juce::juce_audio_formats
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags)
