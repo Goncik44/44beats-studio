@@ -6,13 +6,29 @@
 #include "engine/BackgroundLoader.h"
 #include "engine/DeviceKeeper.h"
 #include "engine/Engine.h"
+#include "model/ProjectActions.h"
 #include "BrowserView.h"
 #include "PianoRollView.h"
+#include "PlaylistView.h"
 #include "RackView.h"
 #include "StatusLine.h"
 
-/** The whole window content: transport and patterns, the sound browser, the channel
-    rack, the piano roll under it and a message line. Owns the engine and the audio device. */
+/** A pattern's button: click chooses it, the right button offers a copy. */
+class PatternButton : public juce::TextButton
+{
+public:
+    std::function<void()> onChoose, onMenu;
+
+    void clicked (const juce::ModifierKeys& modifiers) override
+    {
+        if (const auto& action = modifiers.isPopupMenu() ? onMenu : onChoose; action != nullptr)
+            action();
+    }
+};
+
+/** The whole window content: the file menu, transport and patterns, the sound browser,
+    the channel rack, under it the playlist or the piano roll, and a message line.
+    Owns the engine, the project and the audio device. */
 class MainView : public juce::Component,
                  public juce::DragAndDropContainer,
                  private juce::ChangeListener,
@@ -25,6 +41,9 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
+
+    void requestClose (std::function<void()> quit)          { actions.close (std::move (quit)); }
+    bool hasUnsavedChanges() const                          { return session.isDirty(); }
 
     void showDemoBeat();                                   // a simple beat in P1, for pictures of the window
     void waitForBackgroundWork();                          // for those pictures: sounds and list in place
@@ -60,7 +79,17 @@ private:
     void removeChannel (int index);
     void channelsChanged();
     void openRoll();                                       // for the selected channel
-    void closeRoll();
+    void closeRoll();                                      // back to the playlist
+    void setSongMode (bool);
+    void showMode();                                       // PAT or SONG lit
+    void showFileMenu();
+    void showPatternMenu (int pattern);
+    void giveDefaultKit();
+    void loadProjectSounds();
+    void projectReplaced();                                // after New or Open
+    void showTitle();                                      // project name in the window's title bar
+    ProjectActions::Dialogs projectDialogs();
+    void browseForProject (bool saving, std::function<void (juce::File)>);
     void collectResults();                                 // from the loader and the folder scan
     void scanFolders();
     void chooseFolder();
@@ -75,16 +104,19 @@ private:
     juce::AudioSourcePlayer player;
     StatusLine status;
 
-    juce::TextButton playButton { "Play" };
+    juce::TextButton fileButton { "Plik" }, playButton { "Play" }, patButton { "PAT" }, songButton { "SONG" };
     juce::Slider tempo;
     juce::Label position;
-    std::array<juce::TextButton, Engine::numPatterns> patternButtons;
+    std::array<PatternButton, Engine::numPatterns> patternButtons;
     juce::Label rackTitle, soundName, message;
     juce::TextButton loadButton;
     ChannelList channels { engine };
     RackView rack { engine, channels };
     juce::Viewport rackViewport;
     PianoRollView pianoRoll { engine };
+    PlaylistView playlist { engine };
+    ProjectSession session { engine, channels };
+    ProjectActions actions { session, projectDialogs() };
     juce::Rectangle<int> rackArea;                         // the panel behind the rack
     BrowserModel browserModel;
     BrowserView browser { browserModel };
@@ -92,7 +124,8 @@ private:
     LibraryScan scan;
     std::array<bool, Engine::maxChannels> playWhenReady {};   // by engine slot
     bool packsOpened = false;
-    std::unique_ptr<juce::FileChooser> chooser;
+    std::unique_ptr<juce::FileChooser> chooser, projectChooser;
+    int titleWait = 0;                                     // timer ticks until the title is checked
     juce::File lastFolder;
     bool silentHint = false;                               // "nothing to hear" is on screen
 

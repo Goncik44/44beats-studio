@@ -27,6 +27,18 @@ public:
     }
 
     void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
+
+    // Closes the program, asking first when there is unsaved work.
+    void requestClose()
+    {
+        if (isMinimised())
+            setMinimised (false);
+
+        if (auto* view = dynamic_cast<MainView*> (getContentComponent()))
+            view->requestClose ([] { juce::JUCEApplication::quit(); });
+        else
+            juce::JUCEApplication::quit();
+    }
 };
 
 class StudioApplication : public juce::JUCEApplication
@@ -39,6 +51,14 @@ public:
     {
         juce::LookAndFeel::setDefaultLookAndFeel (&theme);
         window = std::make_unique<MainWindow>();
+    }
+
+    void systemRequestedQuit() override
+    {
+        if (window != nullptr)
+            window->requestClose();
+        else
+            quit();
     }
 
     void shutdown() override

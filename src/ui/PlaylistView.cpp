@@ -14,14 +14,19 @@ PlaylistGrid::PlaylistGrid (Engine& e) : engine (e) {}
 
 juce::Rectangle<int> PlaylistGrid::cellBounds (int track, int bar) const
 {
-    return { bar * barWidth, rulerHeight + track * rowHeight, barWidth, rowHeight };
+    return { bar * barWidth, rulerHeight + track * rowNow(), barWidth, rowNow() };
+}
+
+int PlaylistGrid::rowNow() const
+{
+    return juce::jlimit (rowHeight, tallestRow, (getHeight() - rulerHeight) / Engine::numTracks);
 }
 
 int PlaylistGrid::barAt (int x)      { return juce::jlimit (0, Engine::maxBars - 1, x / barWidth); }
 
-int PlaylistGrid::trackAt (int y)
+int PlaylistGrid::trackAt (int y) const
 {
-    return y >= rulerHeight && y < preferredHeight ? (y - rulerHeight) / rowHeight : -1;
+    return y >= rulerHeight && y < rulerHeight + Engine::numTracks * rowNow() ? (y - rulerHeight) / rowNow() : -1;
 }
 
 void PlaylistGrid::apply (int track, int bar)
@@ -45,7 +50,8 @@ void PlaylistGrid::press (juce::Point<int> point, bool erase)
 {
     mode = Mode::none;
 
-    if (point.x < 0 || point.x >= preferredWidth || point.y < 0 || point.y >= preferredHeight)
+    if (point.x < 0 || point.x >= preferredWidth || point.y < 0
+        || (point.y >= rulerHeight && trackAt (point.y) < 0))
         return;
 
     if (point.y < rulerHeight)
@@ -149,14 +155,14 @@ void PlaylistGrid::paint (juce::Graphics& g)
     if (length > 0)                                    // where the song starts again
     {
         g.setColour (colours::muted.withAlpha (0.5f));
-        g.fillRect (length * barWidth - 1, rulerHeight, 2, preferredHeight - rulerHeight);
+        g.fillRect (length * barWidth - 1, rulerHeight, 2, Engine::numTracks * rowNow());
     }
 
     if (playing >= 0)
     {
         const int step = juce::jmax (0, engine.getPlayingStep());
         g.setColour (juce::Colours::white);
-        g.fillRect (playing * barWidth + barWidth * step / Engine::numSteps, 0, 2, preferredHeight);
+        g.fillRect (playing * barWidth + barWidth * step / Engine::numSteps, 0, 2, rulerHeight + Engine::numTracks * rowNow());
     }
 }
 
@@ -223,10 +229,12 @@ void PlaylistView::paint (juce::Graphics& g)
     g.setColour (colours::muted);
 
     for (int track = 0; track < Engine::numTracks; ++track)
+    {
+        const auto row = bars.cellBounds (track, 0);
         g.drawText (utf8 ("Ścieżka ") + juce::String (track + 1),
-                    names.getX(), names.getY() + PlaylistGrid::rulerHeight + track * PlaylistGrid::rowHeight
-                                      - viewport.getViewPositionY(),
-                    namesWidth, PlaylistGrid::rowHeight, juce::Justification::centredLeft);
+                    names.getX(), names.getY() + row.getY() - viewport.getViewPositionY(),
+                    namesWidth, row.getHeight(), juce::Justification::centredLeft);
+    }
 }
 
 void PlaylistView::resized()
@@ -239,6 +247,8 @@ void PlaylistView::resized()
     area.removeFromBottom (6);
     area.removeFromLeft (namesWidth);
     viewport.setBounds (area);
+    bars.setSize (PlaylistGrid::preferredWidth,
+                  juce::jmax (PlaylistGrid::preferredHeight, area.getHeight() - viewport.getScrollBarThickness()));
 }
 
 void PlaylistView::timerCallback()

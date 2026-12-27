@@ -12,13 +12,18 @@ namespace
     constexpr int headerHeight = 40;
     constexpr int browserWidth = 228;
     constexpr int previewTarget = -1;
-    constexpr int minRollHeight = 240;
+    constexpr int minPanelHeight = 240;          // playlist or piano roll
 
     juce::File drumPacks()
     {
         return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
                    .getChildFile ("claude music master")
                    .getChildFile ("drumkits");
+    }
+
+    juce::File projectsFolder()
+    {
+        return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("44beats studio");
     }
 
     juce::File browserSettings()
@@ -43,9 +48,12 @@ MainView::MainView() : browserModel (browserSettings())
     playButton.setColour (juce::TextButton::buttonColourId, colours::accent);
     playButton.setColour (juce::TextButton::textColourOffId, colours::background);
     playButton.onClick = [this] { grabKeyboardFocus(); togglePlay(); };
+    fileButton.onClick = [this] { grabKeyboardFocus(); showFileMenu(); };
+    patButton.onClick = [this] { grabKeyboardFocus(); setSongMode (false); };
+    songButton.onClick = [this] { grabKeyboardFocus(); setSongMode (true); };
 
     tempo.setSliderStyle (juce::Slider::LinearHorizontal);
-    tempo.setTextBoxStyle (juce::Slider::TextBoxLeft, true, 90, 28);
+    tempo.setTextBoxStyle (juce::Slider::TextBoxLeft, true, 80, 28);
     tempo.setRange (60.0, 200.0, 1.0);
     tempo.setTextValueSuffix (" BPM");
     tempo.onValueChange = [this] { engine.setBpm (tempo.getValue()); };
@@ -60,7 +68,8 @@ MainView::MainView() : browserModel (browserSettings())
         auto& button = patternButtons[(size_t) p];
         button.setButtonText ("P" + juce::String (p + 1));
         button.setColour (juce::TextButton::buttonOnColourId, patternColour (p));
-        button.onClick = [this, p] { grabKeyboardFocus(); choosePattern (p); };
+        button.onChoose = [this, p] { grabKeyboardFocus(); choosePattern (p); };
+        button.onMenu = [this, p] { grabKeyboardFocus(); showPatternMenu (p); };
     }
 
     loadButton.setButtonText (utf8 ("Wczytaj dźwięk"));
@@ -73,6 +82,25 @@ MainView::MainView() : browserModel (browserSettings())
     rack.onChannelChosen = [this] (int) { grabKeyboardFocus(); showChannel(); openRoll(); };
     rack.onEdit = [this] { pianoRoll.grid().repaint(); };
     pianoRoll.onEdit = [this] { rack.repaint(); };
+    playlist.onEdit = [this] { showTitle(); };
+
+    actions.onReplaced = [this] { projectReplaced(); };
+    actions.onSaved = [this]
+    {
+        showMessage (utf8 ("Zapisano: ") + session.file().getFileName());
+        showTitle();
+    };
+    actions.onProblem = [this] (const juce::String& text)
+    {
+        showMessage (text);
+        juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                          .withIconType (juce::MessageBoxIconType::WarningIcon)
+                                          .withTitle ("44beats studio")
+                                          .withMessage (text)
+                                          .withButton (juce::MessageBoxButtonOptions { "OK", 0 })
+                                          .withAssociatedComponent (this),
+                                      nullptr);
+    };
     pianoRoll.onClose = [this] { grabKeyboardFocus(); closeRoll(); };
     pianoRoll.onToolChosen = [this] (NoteType type)
     {
@@ -101,7 +129,7 @@ MainView::MainView() : browserModel (browserSettings())
     };
 
     // Nothing here takes the keyboard, so Space always means Play/Stop.
-    juce::Array<juce::Component*> controls { &playButton, &tempo, &loadButton };
+    juce::Array<juce::Component*> controls { &fileButton, &playButton, &patButton, &songButton, &tempo, &loadButton };
 
     for (auto& button : patternButtons)
         controls.add (&button);
@@ -123,19 +151,17 @@ MainView::MainView() : browserModel (browserSettings())
         addAndMakeVisible (c);
 
     addChildComponent (pianoRoll);
+    addAndMakeVisible (playlist);
 
     const auto packs = drumPacks();
     lastFolder = packs.isDirectory() ? packs : juce::File::getSpecialLocation (juce::File::userMusicDirectory);
 
-    const auto kit = defaultKit (packs);
-
-    for (int i = 0; i < Engine::defaultChannels; ++i)
-        if (kit[(size_t) i] != juce::File())
-            load (i, kit[(size_t) i], false);
-
+    giveDefaultKit();
+    session.markSaved();                   // a fresh start has nothing to save
     rack.syncControls();
     scanFolders();
     choosePattern (0);
+    showMode();
     showChannel();
     timerCallback();
     startTimerHz (30);
@@ -177,18 +203,27 @@ void MainView::resized()
     auto area = getLocalBounds();
 
     auto bar = area.removeFromTop (barHeight).reduced (margin);
-    bar.removeFromLeft (170);                       // the title
-    playButton.setBounds (bar.removeFromLeft (90));
-    bar.removeFromLeft (16);
-    tempo.setBounds (bar.removeFromLeft (290));
-    bar.removeFromLeft (16);
-    position.setBounds (bar.removeFromLeft (80));
-    bar.removeFromLeft (16);
+    bar.removeFromLeft (148);                       // the title
+    fileButton.setBounds (bar.removeFromLeft (56));
+    bar.removeFromLeft (10);
+    playButton.setBounds (bar.removeFromLeft (76));
+    bar.removeFromLeft (6);
+    patButton.setBounds (bar.removeFromLeft (48));
+    bar.removeFromLeft (2);
+    songButton.setBounds (bar.removeFromLeft (56));
+    bar.removeFromLeft (10);
+    tempo.setBounds (bar.removeFromLeft (220));
+    bar.removeFromLeft (10);
+    position.setBounds (bar.removeFromLeft (72));
+    bar.removeFromLeft (10);
 
-    for (auto& button : patternButtons)
+    // The patterns in two rows of four.
+    for (int p = 0; p < Engine::numPatterns; ++p)
     {
-        button.setBounds (bar.removeFromLeft (44));
-        bar.removeFromLeft (4);
+        constexpr int inRow = Engine::numPatterns / 2, width = 34, gap = 3;
+        const int height = (bar.getHeight() - gap) / 2;
+        patternButtons[(size_t) p].setBounds (bar.getX() + (p % inRow) * (width + gap),
+                                              bar.getY() + (p / inRow) * (height + gap), width, height);
     }
 
     message.setBounds (getLocalBounds().removeFromBottom (statusHeight).reduced (margin, 4));
@@ -197,13 +232,10 @@ void MainView::resized()
     auto right = belowBar (getLocalBounds());
     right.removeFromLeft (browserWidth + margin);
 
-    // The rack takes what its channels need; with the piano roll open it leaves room for that.
+    // The rack takes what its channels need and leaves room for the panel under it.
     const int content = rack.preferredHeight();
-    int room = right.getHeight() - headerHeight - 8;
-
-    if (pianoRoll.isVisible())
-        room = juce::jmax (3 * RackView::rowHeight, room - margin - minRollHeight);
-
+    const int room = juce::jmax (3 * RackView::rowHeight,
+                                 right.getHeight() - headerHeight - 8 - margin - minPanelHeight);
     const int visible = juce::jmin (content, room);
     rackArea = right.removeFromTop (headerHeight + visible + 8);
 
@@ -219,11 +251,13 @@ void MainView::resized()
 
     right.removeFromTop (margin);
     pianoRoll.setBounds (right);
+    playlist.setBounds (right);
 }
 
 void MainView::openRoll()
 {
     const auto& strip = channels[rack.selectedChannel()];
+    playlist.setVisible (false);
     pianoRoll.setVisible (true);
     resized();                        // the size first, so the roll can centre itself
     pianoRoll.show (strip.slot, strip.name, juce::Colour (strip.colour));
@@ -234,6 +268,7 @@ void MainView::openRoll()
 void MainView::closeRoll()
 {
     pianoRoll.setVisible (false);
+    playlist.setVisible (true);
     resized();
     repaint();
     refreshMessage();
@@ -247,20 +282,32 @@ bool MainView::keyPressed (const juce::KeyPress& key)
         return true;
     }
 
-    if (key == juce::KeyPress::F7Key)
+    constexpr auto ctrl = juce::ModifierKeys::commandModifier;
+
+    if (key == juce::KeyPress ('s', ctrl | juce::ModifierKeys::shiftModifier, 0))
+        actions.saveAs();
+    else if (key == juce::KeyPress ('s', ctrl, 0))
+        actions.save();
+    else if (key == juce::KeyPress ('o', ctrl, 0))
+        actions.open();
+    else if (key == juce::KeyPress ('n', ctrl, 0))
+        actions.startNew();
+    else if (key == juce::KeyPress ('l'))
+        setSongMode (! engine.isSongMode());
+    else if (key == juce::KeyPress::F5Key)
+        closeRoll();
+    else if (key == juce::KeyPress::F7Key)
     {
         if (pianoRoll.isVisible())
             closeRoll();
         else
             openRoll();
-
-        return true;
     }
-
-    if (key != juce::KeyPress::spaceKey)
+    else if (key == juce::KeyPress::spaceKey)
+        togglePlay();
+    else
         return false;
 
-    togglePlay();
     return true;
 }
 
@@ -284,9 +331,22 @@ void MainView::showDemoBeat()
     engine.setNote (0, 3, 10, 3, {});
     engine.setNote (0, 3, 14, -5, { 2 });
 
+    engine.copyPattern (0, 1);
+    engine.setStep (1, 1, 15, true);
+    engine.setNote (2, 2, 0, 0, { 4, NoteType::roll4 });
+
+    for (int bar = 0; bar < 8; ++bar)
+        engine.setClip (0, bar, bar < 4 ? 0 : 1);
+
+    for (int bar = 4; bar < 12; bar += 2)
+        engine.setClip (1, bar, 2);
+
+    engine.setClip (2, 8, 0);
+    session.markSaved();
     rack.select (3);
-    openRoll();
+    showChannel();
     rack.repaint();
+    playlist.refresh();
 }
 
 void MainView::waitForBackgroundWork()
@@ -397,7 +457,14 @@ void MainView::timerCallback()
     collectResults();
 
     const int step = engine.getPlayingStep();
-    position.setText (step < 0 ? juce::String ("-") : juce::String (step + 1) + " / 16", juce::dontSendNotification);
+    const int bar = engine.getPlayingBar();
+    position.setText (step < 0 ? juce::String ("-")
+                          : bar >= 0 ? "takt " + juce::String (bar + 1)
+                                     : juce::String (step + 1) + " / 16",
+                      juce::dontSendNotification);
+
+    if (--titleWait <= 0)
+        showTitle();
 
     if (silentHint && (! engine.isPlaying() || engine.somethingToHear()))
     {
@@ -428,7 +495,9 @@ void MainView::togglePlay()
     silentHint = engine.isPlaying() && ! engine.somethingToHear();
 
     if (silentHint)
-        showMessage (utf8 ("W tym patternie nic nie słychać: wstaw kroki na kanale, który ma dźwięk."));
+        showMessage (engine.isSongMode()
+                         ? utf8 ("W playliście nic nie słychać: wstaw na ścieżkę pattern, który ma kroki.")
+                         : utf8 ("W tym patternie nic nie słychać: wstaw kroki na kanale, który ma dźwięk."));
 }
 
 void MainView::choosePattern (int pattern)
@@ -440,6 +509,224 @@ void MainView::choosePattern (int pattern)
 
     rackTitle.setText ("Channel rack: Pattern " + juce::String (pattern + 1), juce::dontSendNotification);
     rack.refresh();
+    playlist.refresh();
+}
+
+void MainView::setSongMode (bool song)
+{
+    if (engine.isSongMode() == song)
+        return;
+
+    engine.setPlaying (false);                     // as in the mock-up: switching stops
+    playButton.setButtonText ("Play");
+    engine.setSongMode (song);
+    silentHint = false;
+    showMode();
+    showMessage (song ? utf8 ("SONG: Play gra utwór ułożony w playliście.")
+                      : utf8 ("PAT: Play gra w kółko wybrany pattern."));
+}
+
+void MainView::showMode()
+{
+    patButton.setToggleState (! engine.isSongMode(), juce::dontSendNotification);
+    songButton.setToggleState (engine.isSongMode(), juce::dontSendNotification);
+}
+
+void MainView::showPatternMenu (int target)
+{
+    const int from = engine.getPattern();
+    juce::PopupMenu menu;
+    menu.addItem (1, utf8 ("Skopiuj tu Pattern ") + juce::String (from + 1)
+                         + utf8 (" (zastąpi nuty w P") + juce::String (target + 1) + ")",
+                  from != target);
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (patternButtons[(size_t) target]),
+                        [safe = juce::Component::SafePointer<MainView> (this), from, target] (int chosen)
+                        {
+                            if (safe == nullptr || chosen != 1)
+                                return;
+
+                            safe->engine.copyPattern (from, target);
+                            safe->choosePattern (target);
+                            safe->rack.repaint();
+                            safe->pianoRoll.grid().repaint();
+                        });
+}
+
+void MainView::showFileMenu()
+{
+    juce::PopupMenu menu;
+    const auto add = [&menu] (int id, const juce::String& text, const juce::String& keys)
+    {
+        juce::PopupMenu::Item item (text);
+        item.itemID = id;
+        item.shortcutKeyDescription = keys;
+        menu.addItem (std::move (item));
+    };
+
+    add (1, "Nowy", "Ctrl+N");
+    add (2, utf8 ("Otwórz..."), "Ctrl+O");
+    add (3, "Zapisz", "Ctrl+S");
+    add (4, "Zapisz jako...", "Ctrl+Shift+S");
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (fileButton),
+                        [safe = juce::Component::SafePointer<MainView> (this)] (int chosen)
+                        {
+                            if (safe == nullptr)
+                                return;
+
+                            if (chosen == 1)       safe->actions.startNew();
+                            else if (chosen == 2)  safe->actions.open();
+                            else if (chosen == 3)  safe->actions.save();
+                            else if (chosen == 4)  safe->actions.saveAs();
+                        });
+}
+
+void MainView::giveDefaultKit()
+{
+    const auto kit = defaultKit (drumPacks());
+
+    for (int i = 0; i < Engine::defaultChannels; ++i)
+        if (kit[(size_t) i] != juce::File())
+        {
+            channels.setSound (i, kit[(size_t) i]);    // part of the project from the start
+            load (i, kit[(size_t) i], false);
+        }
+}
+
+void MainView::loadProjectSounds()
+{
+    juce::StringArray missing;
+
+    for (int i = 0; i < channels.size(); ++i)
+    {
+        const auto file = channels[i].sound;
+
+        if (file == juce::File())
+            continue;
+
+        if (file.existsAsFile())
+            load (i, file, false);
+        else
+            missing.add (file.getFileName());
+    }
+
+    if (! missing.isEmpty())
+        showMessage (utf8 ("Brakuje plików dźwięków: ") + missing.joinIntoString (", ")
+                     + utf8 (". Wczytaj dźwięk na te kanały jeszcze raz."));
+}
+
+void MainView::projectReplaced()
+{
+    engine.setPlaying (false);
+    engine.stopPreview();
+    playButton.setButtonText ("Play");
+    silentHint = false;
+
+    // Sounds still on their way belong to the project that was closed.
+    for (int slot = 0; slot < Engine::maxChannels; ++slot)
+        loader.cancel (slot);
+
+    playWhenReady.fill (false);
+    showMessage ({});
+
+    if (session.file() == juce::File())
+    {
+        giveDefaultKit();
+        session.markSaved();
+    }
+    else
+    {
+        loadProjectSounds();
+    }
+
+    rack.rebuild();
+    rack.syncControls();
+    rack.select (0);
+    rackViewport.setViewPosition (0, 0);
+    tempo.setValue (engine.getBpm(), juce::dontSendNotification);
+    choosePattern (engine.getPattern());
+    showMode();
+    closeRoll();
+    playlist.showStart();
+    showChannel();
+    showTitle();
+}
+
+void MainView::showTitle()
+{
+    titleWait = 15;                                // about twice a second
+
+    if (auto* window = findParentComponentOfClass<juce::DocumentWindow>())
+    {
+        const auto name = session.file() == juce::File() ? juce::String ("Bez nazwy")
+                                                         : session.file().getFileNameWithoutExtension();
+        const auto title = name + (session.isDirty() ? " *" : "") + " - 44beats studio";
+
+        if (window->getName() != title)
+            window->setName (title);
+    }
+}
+
+ProjectActions::Dialogs MainView::projectDialogs()
+{
+    const juce::Component::SafePointer<MainView> safe (this);
+    using Answer = ProjectActions::Answer;
+
+    return {
+        [safe] (std::function<void (Answer)> reply)
+        {
+            const auto options = juce::MessageBoxOptions()
+                                     .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                                     .withTitle ("Niezapisane zmiany")
+                                     .withMessage (utf8 ("Zapisać zmiany w projekcie?"))
+                                     .withButton (juce::MessageBoxButtonOptions { "Zapisz", 1 }.setPreferredAction())
+                                     .withButton (juce::MessageBoxButtonOptions { "Nie zapisuj", 2 })
+                                     .withButton (juce::MessageBoxButtonOptions { "Anuluj", 0 }
+                                                      .setRole (juce::MessageBoxButtonRole::cancel))
+                                     .withAssociatedComponent (safe.getComponent());
+
+            juce::AlertWindow::showAsync (options, [safe, reply] (int result)
+            {
+                if (safe != nullptr)
+                    reply (result == 1 ? Answer::save : result == 2 ? Answer::discard : Answer::cancel);
+            });
+        },
+        [safe] (std::function<void (juce::File)> reply) { safe->browseForProject (false, std::move (reply)); },
+        [safe] (std::function<void (juce::File)> reply) { safe->browseForProject (true, std::move (reply)); }
+    };
+}
+
+void MainView::browseForProject (bool saving, std::function<void (juce::File)> reply)
+{
+    const auto folder = projectsFolder();
+
+    if (saving)
+        folder.createDirectory();
+
+    const auto start = session.file() != juce::File() ? session.file()
+                           : saving ? folder.getChildFile ("Nowy bit.44beats") : folder;
+
+    projectChooser = std::make_unique<juce::FileChooser> (saving ? utf8 ("Zapisz projekt") : utf8 ("Otwórz projekt"),
+                                                          start, "*.44beats");
+
+    const int mode = juce::FileBrowserComponent::canSelectFiles
+                      | (saving ? juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting
+                                : (int) juce::FileBrowserComponent::openMode);
+
+    projectChooser->launchAsync (mode, [safe = juce::Component::SafePointer<MainView> (this), reply]
+                                        (const juce::FileChooser& finished)
+    {
+        // Answered a moment later: the answer may open the next dialog, which replaces this chooser.
+        juce::MessageManager::callAsync ([safe, reply, file = finished.getResult()]
+        {
+            if (safe == nullptr)
+                return;
+
+            reply (file);
+            safe->grabKeyboardFocus();
+        });
+    });
 }
 
 void MainView::chooseSample()
@@ -551,8 +838,8 @@ void MainView::refreshMessage()
 {
     const auto text = status.text();
     const auto hint = pianoRoll.isVisible()
-        ? utf8 ("Piano roll: klik = nuta, przeciągnij w prawo = długość, prawy = usuń. Spacja: Play. F7: zamknij.")
-        : utf8 ("Klik w nazwę kanału: piano roll. Dźwięk: dwuklik lub przeciągnij na kanał. Spacja: Play.");
+        ? utf8 ("Piano roll: klik = nuta, przeciągnij w prawo = długość, prawy = usuń. Spacja: Play. F5: playlista.")
+        : utf8 ("Klik w nazwę kanału: piano roll. Dźwięk: dwuklik lub przeciągnij na kanał. Spacja: Play. L: PAT/SONG.");
 
     message.setText (text.isNotEmpty() ? text : hint, juce::dontSendNotification);
 }

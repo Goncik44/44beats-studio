@@ -37,6 +37,14 @@ public:
         setColour (juce::ScrollBar::thumbColourId, juce::Colour (0xff3d4759));
     }
 
+    juce::Font getTextButtonFont (juce::TextButton& button, int height) override
+    {
+        if (height < 22)                                 // the two rows of pattern buttons
+            return juce::FontOptions (13.0f, juce::Font::bold);
+
+        return LookAndFeel_V4::getTextButtonFont (button, height);
+    }
+
     void drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour& colour,
                                bool isOver, bool isDown) override
     {

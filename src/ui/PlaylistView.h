@@ -7,7 +7,8 @@
 class PlaylistGrid : public juce::Component
 {
 public:
-    static constexpr int rulerHeight = 22, rowHeight = 32, barWidth = 44;
+    static constexpr int rulerHeight = 22, barWidth = 44;
+    static constexpr int rowHeight = 32, tallestRow = 56;          // rows stretch with the panel
     static constexpr int preferredHeight = rulerHeight + Engine::numTracks * rowHeight;
     static constexpr int preferredWidth = Engine::maxBars * barWidth;
 
@@ -29,7 +30,8 @@ private:
     enum class Mode { none, paint, erase, ruler };
 
     static int barAt (int x);                        // clamped to the song
-    static int trackAt (int y);                      // -1 above or below the tracks
+    int rowNow() const;
+    int trackAt (int y) const;                       // -1 above or below the tracks
     void apply (int track, int bar);
 
     Engine& engine;
@@ -50,6 +52,7 @@ public:
     PlaylistGrid& grid()                             { return bars; }
     void refresh();                                  // the pattern, the mode or the clips changed
     void follow();                                   // keeps the playing bar in view
+    void showStart()                                 { viewport.setViewPosition (0, 0); }
     int firstVisibleX() const                        { return viewport.getViewPositionX(); }
 
     std::function<void()> onEdit;
