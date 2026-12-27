@@ -28,6 +28,7 @@ set(ENGINE_SOURCES
     src/model/Project.cpp
     src/model/ProjectActions.cpp
     src/model/WavExport.cpp
+    src/plugins/Plugins.cpp
     src/engine/SampleLoader.cpp)
 set(TEST_SOURCES
     tests/TestMain.cpp
@@ -43,6 +44,7 @@ set(TEST_SOURCES
     tests/PianoRollTests.cpp
     tests/ProjectTests.cpp
     tests/PlaylistTests.cpp
+    tests/PluginTests.cpp
     tests/RackTests.cpp
     tests/Snapshot.cpp)
 
@@ -59,9 +61,10 @@ set(UI_SOURCES
     src/ui/RackView.cpp)
 target_sources(Studio PRIVATE src/Main.cpp ${UI_SOURCES} ${ENGINE_SOURCES})
 target_include_directories(Studio PRIVATE src)
-target_compile_definitions(Studio PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_compile_definitions(Studio PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1)
 target_link_libraries(Studio
     PRIVATE
+        juce::juce_audio_processors
         juce::juce_audio_utils
         juce::juce_gui_basics
     PUBLIC
@@ -72,13 +75,33 @@ target_link_libraries(Studio
 juce_add_console_app(Tests)
 target_sources(Tests PRIVATE ${TEST_SOURCES} ${UI_SOURCES} ${ENGINE_SOURCES})
 target_include_directories(Tests PRIVATE src)
-target_compile_definitions(Tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_compile_definitions(Tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1
+    "TEST_SYNTH_PATH=\"${CMAKE_BINARY_DIR}/TestSynth_artefacts/$<CONFIG>/VST3/44beats test synth.vst3\"")
 target_link_libraries(Tests
     PRIVATE
         juce::juce_audio_devices
         juce::juce_audio_formats
+        juce::juce_audio_processors
         juce::juce_audio_utils
         juce::juce_gui_basics
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
+
+# A tiny instrument the tests load as a real VST3. Never installed anywhere.
+juce_add_plugin(TestSynth
+    PRODUCT_NAME "44beats test synth"
+    COMPANY_NAME "44beats"
+    PLUGIN_MANUFACTURER_CODE Ff44
+    PLUGIN_CODE Tsyn
+    FORMATS VST3
+    IS_SYNTH TRUE
+    NEEDS_MIDI_INPUT TRUE
+    COPY_PLUGIN_AFTER_BUILD FALSE
+    VST3_CATEGORIES Instrument Synth)
+target_sources(TestSynth PRIVATE tests/testsynth/TestSynth.cpp)
+target_compile_definitions(TestSynth PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+target_link_libraries(TestSynth
+    PRIVATE juce::juce_audio_utils
+    PUBLIC juce::juce_recommended_config_flags)
+add_dependencies(Tests TestSynth_VST3)
