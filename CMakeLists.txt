@@ -34,6 +34,7 @@ set(TEST_SOURCES
     tests/DeviceTests.cpp
     tests/EngineTests.cpp
     tests/LoaderTests.cpp
+    tests/PianoRollTests.cpp
     tests/RackTests.cpp
     tests/Snapshot.cpp)
 
@@ -44,6 +45,7 @@ set(UI_SOURCES
     src/ui/BrowserView.cpp
     src/ui/DefaultKit.cpp
     src/ui/MainView.cpp
+    src/ui/PianoRollView.cpp
     src/ui/RackView.cpp)
 target_sources(Studio PRIVATE src/Main.cpp ${UI_SOURCES} ${ENGINE_SOURCES})
 target_include_directories(Studio PRIVATE src)
