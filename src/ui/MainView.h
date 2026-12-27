@@ -1,6 +1,8 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
+#include "engine/DeviceKeeper.h"
 #include "engine/Engine.h"
+#include "StatusLine.h"
 
 /** The whole window content: transport, one loaded sound and a message line.
     Owns the engine and the audio device. */
@@ -44,7 +46,9 @@ private:
     Engine engine;
     EngineSource source { engine };
     juce::AudioDeviceManager devices;
+    DeviceKeeper keeper { devices };
     juce::AudioSourcePlayer player;
+    StatusLine status;
 
     juce::TextButton playButton { "Play" };
     juce::Slider tempo;
@@ -53,7 +57,6 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     juce::File lastFolder;
     bool hasSample = false;
-    bool deviceMissing = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainView)
 };

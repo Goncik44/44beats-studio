@@ -24,6 +24,8 @@ private:
         int position = 0;      // next sample to play
         int delay = 0;         // samples into the current block before it starts
         bool active = false;
+        int fadeAt = 0;        // samples into the current block where its fade starts
+        int fadeLeft = -1;     // samples of fade still to play, -1 while at full level
     };
 
     void publish();                                    // hands the source, at device rate, to the audio thread
@@ -42,7 +44,9 @@ private:
 
     // audio thread
     std::shared_ptr<const Sample> current;
-    std::array<Voice, 8> voices {};
+    static constexpr int maxSounding = 8;
+    std::array<Voice, 2 * maxSounding> voices {};      // the second half holds voices fading out
+    int fadeLength = 1;
     Clock clock;
     bool wasPlaying = false;
 

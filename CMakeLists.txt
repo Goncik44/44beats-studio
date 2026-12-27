@@ -17,11 +17,13 @@ FetchContent_MakeAvailable(JUCE)
 # Sources shared by the app and the tests. Later tasks append here.
 set(ENGINE_SOURCES
     src/engine/Clock.cpp
+    src/engine/DeviceKeeper.cpp
     src/engine/Engine.cpp
     src/engine/SampleLoader.cpp)
 set(TEST_SOURCES
     tests/TestMain.cpp
     tests/ClockTests.cpp
+    tests/DeviceTests.cpp
     tests/EngineTests.cpp)
 
 juce_add_gui_app(Studio
@@ -45,6 +47,7 @@ target_include_directories(Tests PRIVATE src)
 target_compile_definitions(Tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 target_link_libraries(Tests
     PRIVATE
+        juce::juce_audio_devices
         juce::juce_audio_formats
     PUBLIC
         juce::juce_recommended_config_flags

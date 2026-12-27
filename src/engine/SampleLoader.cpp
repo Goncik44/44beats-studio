@@ -22,7 +22,9 @@ juce::Result loadSample (const juce::File& file, std::shared_ptr<const Sample>& 
     sample->sampleRate = reader->sampleRate;
     sample->audio.setSize (juce::jmin (2, (int) reader->numChannels), (int) reader->lengthInSamples);
 
-    if (! reader->read (&sample->audio, 0, sample->audio.getNumSamples(), 0, true, true))
+    // A decoder can give up and still report success, leaving only zeros (seen with cut-off FLAC).
+    if (! reader->read (&sample->audio, 0, sample->audio.getNumSamples(), 0, true, true)
+        || juce::exactlyEqual (sample->audio.getMagnitude (0, sample->audio.getNumSamples()), 0.0f))
         return juce::Result::fail (unreadable);
 
     out = std::move (sample);

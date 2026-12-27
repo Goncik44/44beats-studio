@@ -1,4 +1,4 @@
-#include <juce_core/juce_core.h>
+#include <juce_events/juce_events.h>
 #include <iostream>
 
 struct ConsoleRunner : juce::UnitTestRunner
@@ -8,6 +8,8 @@ struct ConsoleRunner : juce::UnitTestRunner
 
 int main()
 {
+    const juce::ScopedJuceInitialiser_GUI juce;   // the device manager needs a message queue
+
     ConsoleRunner runner;
     runner.setAssertOnFailure (false);
     runner.runAllTests();

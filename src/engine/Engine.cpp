@@ -48,6 +48,8 @@ void Engine::prepare (double sampleRate, int maxBlock)
     const juce::ScopedLock lock (controlLock);
     deviceRate = sampleRate;
     clock.prepare (sampleRate);
+    fadeLength = juce::jmax (1, juce::roundToInt (sampleRate * 0.005));
+    voices = {};
     publish();
 }
 
@@ -73,10 +75,13 @@ void Engine::publish()
 
 void Engine::process (juce::AudioBuffer<float>& out) noexcept
 {
+    out.clear();
+
     if (swapLock.tryEnter())
     {
         if (hasPending)
         {
+            render (out, true);          // the old sound fades out under the new one
             current.swap (pending);
             hasPending = false;
             voices = {};
@@ -85,7 +90,6 @@ void Engine::process (juce::AudioBuffer<float>& out) noexcept
         swapLock.exit();
     }
 
-    out.clear();
     const bool nowPlaying = playing.load();
 
     if (nowPlaying)
@@ -118,20 +122,35 @@ void Engine::process (juce::AudioBuffer<float>& out) noexcept
 
 void Engine::startVoice (int offset) noexcept
 {
-    // Take a free voice, otherwise the one that has been playing longest.
-    auto* chosen = &voices[0];
+    int sounding = 0;
+    Voice* oldest = nullptr;
+    Voice* chosen = nullptr;
 
     for (auto& voice : voices)
     {
         if (! voice.active)
         {
-            chosen = &voice;
-            break;
+            if (chosen == nullptr)
+                chosen = &voice;
         }
+        else if (voice.fadeLeft < 0)
+        {
+            ++sounding;
 
-        if (voice.position > chosen->position)
-            chosen = &voice;
+            if (oldest == nullptr || voice.position > oldest->position)
+                oldest = &voice;
+        }
     }
+
+    // Over the limit: the longest-playing voice fades out instead of being cut.
+    if (sounding >= maxSounding)
+    {
+        oldest->fadeAt = offset;
+        oldest->fadeLeft = fadeLength;
+    }
+
+    if (chosen == nullptr)
+        chosen = oldest;
 
     *chosen = { 0, offset, true };
 }
@@ -149,20 +168,39 @@ void Engine::render (juce::AudioBuffer<float>& out, bool fadeOut) noexcept
         if (! voice.active)
             continue;
 
+        const bool fading = voice.fadeLeft >= 0;
         const int length = juce::jmin (blockLength - voice.delay, audio.getNumSamples() - voice.position);
+        const int full = fading ? juce::jlimit (0, length, voice.fadeAt - voice.delay) : length;
+        const int faded = fading ? juce::jmin (length - full, voice.fadeLeft) : 0;
+
+        const float level = fading ? (float) voice.fadeLeft / (float) fadeLength : 1.0f;
+        const float endLevel = fading ? (float) (voice.fadeLeft - faded) / (float) fadeLength : 1.0f;
 
         for (int ch = 0; ch < out.getNumChannels(); ++ch)
         {
             const auto* data = audio.getReadPointer (juce::jmin (ch, audio.getNumChannels() - 1), voice.position);
 
-            if (fadeOut)
-                out.addFromWithRamp (ch, voice.delay, data, length, 1.0f, 0.0f);
-            else
-                out.addFrom (ch, voice.delay, data, length);
+            if (fadeOut)    // stopping or swapping: the whole block goes down to silence
+            {
+                out.addFromWithRamp (ch, voice.delay, data, full + faded, level, 0.0f);
+                continue;
+            }
+
+            out.addFrom (ch, voice.delay, data, full);
+
+            if (faded > 0)
+                out.addFromWithRamp (ch, voice.delay + full, data + full, faded, level, endLevel);
         }
 
-        voice.position += length;
+        voice.position += full + faded;
         voice.delay = 0;
         voice.active = voice.position < audio.getNumSamples();
+
+        if (fading)
+        {
+            voice.fadeAt = 0;
+            voice.fadeLeft -= faded;
+            voice.active = voice.active && voice.fadeLeft > 0;
+        }
     }
 }

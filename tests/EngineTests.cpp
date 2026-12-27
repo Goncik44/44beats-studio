@@ -3,6 +3,19 @@
 
 namespace
 {
+    juce::File writeAudio (juce::AudioFormat&& format, const juce::String& extension,
+                           double sampleRate, int bits, const juce::AudioBuffer<float>& data)
+    {
+        const auto file = juce::File::createTempFile (extension);
+        std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
+        auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions()
+                                                          .withSampleRate (sampleRate)
+                                                          .withNumChannels (1)
+                                                          .withBitsPerSample (bits));
+        writer->writeFromAudioSampleBuffer (data, 0, data.getNumSamples());
+        return file;
+    }
+
     // Writes a mono float WAV. With impulse = true only the first sample is non-zero.
     juce::File writeWav (double sampleRate, int numSamples, float value, bool impulse)
     {
@@ -12,14 +25,34 @@ namespace
         for (int i = 0; i < (impulse ? 1 : numSamples); ++i)
             data.setSample (0, i, value);
 
-        const auto file = juce::File::createTempFile (".wav");
-        std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
-        auto writer = juce::WavAudioFormat().createWriterFor (stream, juce::AudioFormatWriterOptions()
-                                                                          .withSampleRate (sampleRate)
-                                                                          .withNumChannels (1)
-                                                                          .withBitsPerSample (32));
-        writer->writeFromAudioSampleBuffer (data, 0, numSamples);
-        return file;
+        return writeAudio (juce::WavAudioFormat(), ".wav", sampleRate, 32, data);
+    }
+
+    // Rises from silence over 20 ms and then holds, so starting it does not click.
+    std::shared_ptr<const Sample> makeSwell (int numSamples, float value)
+    {
+        auto sample = std::make_shared<Sample>();
+        sample->sampleRate = 48000;
+        sample->audio.setSize (1, numSamples);
+
+        for (int i = 0; i < numSamples; ++i)
+            sample->audio.setSample (0, i, value * juce::jmin (1.0f, (float) i / 960.0f));
+
+        return sample;
+    }
+
+    // The biggest jump between neighbouring samples; a click shows up here.
+    float biggestStep (const juce::AudioBuffer<float>& buffer, float& last)
+    {
+        float biggest = 0.0f;
+
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+        {
+            biggest = juce::jmax (biggest, std::abs (buffer.getSample (0, i) - last));
+            last = buffer.getSample (0, i);
+        }
+
+        return biggest;
     }
 
     std::shared_ptr<const Sample> makeSample (double sampleRate, int numSamples, float value, bool impulse)
@@ -176,6 +209,77 @@ struct EngineTests : juce::UnitTest
             expect (result.getErrorMessage().contains ("30"));
             expect (sample == nullptr);
             file.deleteFile();
+        }
+
+        beginTest ("a file with nothing but silence is refused and the old sample stays");
+        {
+            const auto file = writeWav (48000, 4800, 0.0f, false);
+            const auto old = makeSample (48000, 1, 0.8f, true);
+            auto sample = old;
+
+            expect (loadSample (file, sample).failed());
+            expect (sample == old);
+            file.deleteFile();
+        }
+
+        beginTest ("a cut-off FLAC is refused and the old sample stays");
+        {
+            juce::Random random (44);
+            juce::AudioBuffer<float> noise (1, 48000);
+
+            for (int i = 0; i < noise.getNumSamples(); ++i)
+                noise.setSample (0, i, random.nextFloat() - 0.5f);
+
+            const auto file = writeAudio (juce::FlacAudioFormat(), ".flac", 48000, 16, noise);
+            juce::MemoryBlock bytes;
+            file.loadFileAsData (bytes);
+            expect (bytes.getSize() > 20000);
+            file.replaceWithData (bytes.getData(), 8000);
+
+            const auto old = makeSample (48000, 1, 0.8f, true);
+            auto sample = old;
+
+            expect (loadSample (file, sample).failed());
+            expect (sample == old);
+            file.deleteFile();
+        }
+
+        beginTest ("the ninth overlapping hit fades the oldest voice instead of cutting it");
+        {
+            Engine e;
+            e.prepare (48000, 512);
+            e.setSample (makeSwell (6 * 48000, 0.1f));   // longer than 8 beats at 200 BPM
+            e.setBpm (200);
+            e.setPlaying (true);
+
+            float last = 0.0f, step = 0.0f, loudest = 0.0f;
+
+            for (int block = 0; block < 12 * 14400 / 512; ++block)
+            {
+                const auto out = render (e, 512);
+                step = juce::jmax (step, biggestStep (out, last));
+                loudest = juce::jmax (loudest, out.getMagnitude (0, 512));
+            }
+
+            expectLessThan (step, 0.01f);
+            expectLessThan (loudest, 0.91f);             // still only eight voices plus the fading one
+            expectWithinAbsoluteError (last, 0.8f, 0.01f);
+        }
+
+        beginTest ("loading another sound while playing fades the old one");
+        {
+            Engine e;
+            e.prepare (48000, 512);
+            e.setSample (makeSample (48000, 48000, 0.5f, false));
+            e.setPlaying (true);
+            render (e, 512);
+            e.setSample (makeSample (48000, 1, 0.001f, true));
+
+            float last = 0.5f;
+            const auto out = render (e, 512);
+            expect (out.getSample (0, 0) > 0.4f);
+            expectLessThan (biggestStep (out, last), 0.01f);
+            expectEquals (render (e, 512).getMagnitude (0, 512), 0.0f);
         }
     }
 };

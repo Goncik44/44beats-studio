@@ -57,9 +57,7 @@ MainView::MainView()
     devices.addAudioCallback (&player);
     devices.addChangeListener (this);
 
-    const auto error = devices.initialiseWithDefaultDevices (0, 2);
-    juce::ignoreUnused (error);
-    changeListenerCallback (nullptr);
+    changeListenerCallback (nullptr);    // opens the sound card
 
     setSize (1280, 800);
 }
@@ -115,14 +113,8 @@ bool MainView::keyPressed (const juce::KeyPress& key)
 
 void MainView::changeListenerCallback (juce::ChangeBroadcaster*)
 {
-    const bool missing = devices.getCurrentAudioDevice() == nullptr;
-
-    if (missing)
-        showMessage (utf8 ("Nie znaleziono urządzenia audio"));
-    else if (deviceMissing)
-        showMessage ({});
-
-    deviceMissing = missing;
+    status.setDeviceMissing (! keeper.check());
+    message.setText (status.text(), juce::dontSendNotification);
 }
 
 void MainView::togglePlay()
@@ -175,5 +167,6 @@ void MainView::load (const juce::File& file)
 
 void MainView::showMessage (const juce::String& text)
 {
-    message.setText (text, juce::dontSendNotification);
+    status.setNote (text);
+    message.setText (status.text(), juce::dontSendNotification);
 }
