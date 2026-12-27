@@ -15,7 +15,17 @@ bool ChannelPlayer::isBusy() const noexcept
     return false;
 }
 
-void ChannelPlayer::start (int offset, bool cutsItself) noexcept
+void ChannelPlayer::fadePreviews() noexcept
+{
+    for (auto& voice : voices)
+        if (voice.active && voice.preview && voice.fadeLeft < 0)
+        {
+            voice.fadeAt = 0;
+            voice.fadeLeft = fadeLength;
+        }
+}
+
+void ChannelPlayer::start (int offset, bool cutsItself, bool preview) noexcept
 {
     const auto fade = [this, offset] (Voice& voice)
     {
@@ -56,7 +66,7 @@ void ChannelPlayer::start (int offset, bool cutsItself) noexcept
     if (chosen == nullptr)
         chosen = &voices.front();
 
-    *chosen = { 0, offset, true };
+    *chosen = { 0, offset, true, 0, -1, preview };
 }
 
 void ChannelPlayer::render (juce::AudioBuffer<float>& out, float gainFrom, float gainTo, bool fadeOut) noexcept

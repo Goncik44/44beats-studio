@@ -28,6 +28,7 @@ public:
     bool getStep (int pattern, int channel, int step) const noexcept;
     void setPattern (int newPattern) noexcept;
     int getPattern() const noexcept                    { return pattern; }
+    bool patternIsAudible() const;                     // a step on a channel that has a sound
 
     void setVolume (int channel, float volume) noexcept;       // 0..1
     float getVolume (int channel) const noexcept;
@@ -35,7 +36,7 @@ public:
     bool isMuted (int channel) const noexcept;
     void setCutsItself (int channel, bool cuts) noexcept;
 
-    void audition (int channel) noexcept;              // plays the channel once, even when stopped
+    void audition (int channel) noexcept;              // one preview at a time, even when stopped
 
     void setPlaying (bool shouldPlay) noexcept         { playing = shouldPlay; }
     bool isPlaying() const noexcept                    { return playing; }

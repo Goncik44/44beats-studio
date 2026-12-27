@@ -23,3 +23,27 @@
 - Final: minor (deferred): no low-pass before downsampling (96 kHz files can alias)
 - Final: minor (deferred): overlapping hits can clip until there is a mixer/limiter (stage 6)
 - Final: minor (deferred): test.sh does not configure a fresh clone
+
+## Etap 2
+
+- Task 2: complete (./test.sh: 286 passed). Ruling: added drag() and onSilentChannel to RackView - fast drags and empty channels were in Review Focus - cost if wrong: none.
+- Task 3: complete (./test.sh: 300 passed; window pictures at 1280 and 960 checked). Ruling: added RackView::syncControls, a drawn knob and tests/Snapshot.cpp (pictures without opening a window) - the user forbade windows during testing - cost if wrong: none.
+- Task 3: Ruling: the position display shows "step / 16", not the mock-up's bar : step - there are no bars until the playlist (stage 5) - cost if wrong: one label.
+- Final: Ruling: previews start before the block's hits, so a preview no longer swallows an 808 hit - came free with the preview fix - cost if wrong: none.
+- Final: Ruling: placing a step while stopped plays the sound - as in the mock-up - cost if wrong: one line to remove.
+- Final: Ruling: clicking a lit step with the left button keeps it (right removes) - the mock-up and the spec say so - cost if wrong: small change.
+- Final: Ruling: pattern changes take effect at once, not at the end of the bar - the plan asks for changes during playback - cost if wrong: add a queued switch.
+- Final: Ruling: the 600 px minimum window height at 200% on 1080p stays, the window starts maximised there - cost if wrong: slightly cut bottom on one setup.
+- Final: Ruling: visual match to the mock-up was not reviewed by the agent; I compared the pictures myself - cost if wrong: look adjusted later.
+- Final: minor (deferred): the knob does not show the volume number
+- Final: minor (deferred): old messages stay on screen until the next load
+- Final: minor (deferred): a failed default sound at startup is not reported if a later one loads
+- Final: minor (deferred): the playing-step highlight freezes if the sound card disappears
+- Final: minor (deferred): clicks made with no sound card all play when it returns
+- Final: minor (deferred): the mouse button mapping, mute light and knob have no tests
+- Final: minor (deferred): demo beat code for pictures ships inside the app
+- 808 ucina poprzednią nutę (jak "cut itself" w FL), pozostałe kanały nakładają się.
+- Wyjście ma stały zapas −6 dB do czasu miksera (etap 6).
+- 5 stałych kanałów; dodawanie kanałów przyjdzie z przeglądarką (etap 3).
+- Klik w nazwę kanału wybiera go i odtwarza; "Wczytaj dźwięk" wczytuje do wybranego (piano roll to etap 4).
+- Przy starcie kick, clap, hi-hat i 808 ładują się z paczki `01-hard-trap`, jeśli jest na dysku.

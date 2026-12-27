@@ -13,8 +13,10 @@ public:
     bool isBusy() const noexcept;
 
     /** Starts a voice `offset` samples into the current block. With cutsItself the
-        voices already sounding fade out there (how an 808 is usually played). */
-    void start (int offset, bool cutsItself) noexcept;
+        voices already sounding fade out there (how an 808 is usually played).
+        A preview voice is one started by a click, not by the pattern. */
+    void start (int offset, bool cutsItself, bool preview = false) noexcept;
+    void fadePreviews() noexcept;                          // from the start of the block
 
     /** Adds the voices to out, the gain moving from gainFrom to gainTo across the block.
         With fadeOut every voice goes down to silence by the end of the block. */
@@ -30,6 +32,7 @@ private:
         bool active = false;
         int fadeAt = 0;        // samples into the current block where its fade starts
         int fadeLeft = -1;     // samples of fade still to play, -1 while at full level
+        bool preview = false;
     };
 
     static constexpr int maxSounding = 8;

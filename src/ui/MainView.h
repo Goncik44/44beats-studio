@@ -69,6 +69,7 @@ private:
     std::array<juce::String, Engine::numChannels> soundNames;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::File lastFolder;
+    bool silentHint = false;                               // "nothing to hear" is on screen
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainView)
 };

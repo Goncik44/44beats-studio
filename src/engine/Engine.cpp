@@ -110,6 +110,15 @@ void Engine::setPattern (int newPattern) noexcept
         pattern = newPattern;
 }
 
+bool Engine::patternIsAudible() const
+{
+    for (int c = 0; c < numChannels; ++c)
+        if (steps[(size_t) pattern.load()][(size_t) c].load() != 0 && hasSample (c))
+            return true;
+
+    return false;
+}
+
 void Engine::setVolume (int channel, float volume) noexcept
 {
     if (isChannel (channel))
@@ -187,9 +196,22 @@ void Engine::process (juce::AudioBuffer<float>& out) noexcept
 
         playingStep = -1;
     }
-    else
+
+    const bool starting = nowPlaying && ! wasPlaying;
+    const auto requested = auditions.exchange (0);
+
+    // Only one preview at a time, and pressing Play ends it.
+    if (requested != 0 || starting)
+        for (auto& channel : channels)
+            channel.player.fadePreviews();
+
+    for (size_t c = 0; c < channels.size(); ++c)
+        if ((requested & (1u << c)) != 0)
+            channels[c].player.start (0, channels[c].cutsItself, true);
+
+    if (nowPlaying)
     {
-        if (! wasPlaying)
+        if (starting)
             clock.reset();
 
         clock.setBpm (bpm.load());
@@ -208,15 +230,9 @@ void Engine::process (juce::AudioBuffer<float>& out) noexcept
         }
     }
 
-    const auto requested = auditions.exchange (0);
-
     for (size_t c = 0; c < channels.size(); ++c)
     {
         auto& channel = channels[c];
-
-        if ((requested & (1u << c)) != 0)
-            channel.player.start (0, channel.cutsItself);
-
         const float target = targetGain (channel);
         channel.player.render (out, channel.gain, target, false);
         channel.gain = target;

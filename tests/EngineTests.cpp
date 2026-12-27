@@ -249,6 +249,72 @@ struct EngineTests : juce::UnitTest
             expectEquals (render (e, 512).getMagnitude (0, 512), 0.0f);
         }
 
+        beginTest ("a new preview replaces the previous one instead of piling up");
+        {
+            Engine e;
+            e.prepare (48000, 512);
+            e.setVolume (4, 1.0f);
+            e.setSample (4, makeSwell (5 * 48000, 0.1f));    // a long melody loop
+            float last = 0.0f, step = 0.0f;
+
+            for (int press = 0; press < 8; ++press)
+            {
+                e.audition (4);
+
+                for (int block = 0; block < 4; ++block)
+                    step = juce::jmax (step, biggestStep (render (e, 512), last));
+            }
+
+            expectLessThan (render (e, 512).getMagnitude (0, 512), 0.11f * half);
+            expectLessThan (step, 0.01f);
+        }
+
+        beginTest ("previewing another channel, or pressing Play, ends a long preview");
+        {
+            Engine e;
+            e.prepare (48000, 512);
+            e.setSample (4, makeSwell (5 * 48000, 0.1f));
+            e.setSample (0, makeSample (48000, 1, 0.8f, true));
+
+            e.audition (4);
+            render (e, 2048);
+            e.audition (0);
+            render (e, 512);
+            expectEquals (render (e, 512).getMagnitude (0, 512), 0.0f);
+
+            e.audition (4);
+            render (e, 2048);
+            e.setPlaying (true);                             // the pattern is empty
+            render (e, 512);
+            expectEquals (render (e, 512).getMagnitude (0, 512), 0.0f);
+        }
+
+        beginTest ("a preview during playback leaves the beat ringing");
+        {
+            Engine e;
+            e.prepare (48000, 2048);
+            beat (e, makeSwell (5 * 48000, 0.1f));
+            e.setPlaying (true);
+            render (e, 2048);
+            e.audition (0);
+            render (e, 2048);
+            expectWithinAbsoluteError (render (e, 2048).getMagnitude (0, 2048), 0.2f * half, 0.005f);
+        }
+
+        beginTest ("a pattern is audible only with a step on a channel that has a sound");
+        {
+            Engine e;
+            expect (! e.patternIsAudible());
+            e.setStep (0, 4, 0, true);                       // Melodia has no sound
+            expect (! e.patternIsAudible());
+            e.setSample (0, makeSample (48000, 1, 0.8f, true));
+            expect (! e.patternIsAudible());
+            e.setStep (1, 0, 0, true);                       // another pattern
+            expect (! e.patternIsAudible());
+            e.setStep (0, 0, 8, true);
+            expect (e.patternIsAudible());
+        }
+
         beginTest ("the playing step is reported, and -1 when stopped");
         {
             Engine e;
