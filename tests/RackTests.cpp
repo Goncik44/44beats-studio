@@ -1,5 +1,6 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "ui/Channels.h"
+#include "ui/DefaultKit.h"
 #include "ui/RackView.h"
 
 namespace
@@ -118,3 +119,40 @@ struct RackTests : juce::UnitTest
 };
 
 static RackTests rackTests;
+
+struct DefaultKitTests : juce::UnitTest
+{
+    DefaultKitTests() : juce::UnitTest ("Default kit") {}
+
+    void runTest() override
+    {
+        const auto folder = juce::File::createTempFile ("kit");
+        folder.createDirectory();
+
+        beginTest ("without the drum packs every channel starts empty");
+        {
+            for (const auto& file : defaultKit (folder))
+                expect (file == juce::File());
+        }
+
+        beginTest ("with the hard-trap pack four channels get a sound");
+        {
+            const auto pack = folder.getChildFile ("free-drum-samples/drum-samples/01-hard-trap");
+
+            for (const auto* path : { "kicks/hard-kick-01.wav", "claps/clap-01.wav",
+                                      "hi-hats/hi-hat-closed-01.wav", "808s/808-bass-sub.wav" })
+                expect (pack.getChildFile (path).create().wasOk());
+
+            const auto kit = defaultKit (folder);
+
+            for (int channel = 0; channel < 4; ++channel)
+                expect (kit[(size_t) channel].existsAsFile());
+
+            expect (kit[4] == juce::File());
+        }
+
+        folder.deleteRecursively();
+    }
+};
+
+static DefaultKitTests defaultKitTests;

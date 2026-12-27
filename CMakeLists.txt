@@ -26,14 +26,17 @@ set(TEST_SOURCES
     tests/ClockTests.cpp
     tests/DeviceTests.cpp
     tests/EngineTests.cpp
-    tests/RackTests.cpp)
+    tests/RackTests.cpp
+    tests/Snapshot.cpp)
 
 juce_add_gui_app(Studio
     PRODUCT_NAME "44beats studio"
     COMPANY_NAME "44beats")
 set(UI_SOURCES
+    src/ui/DefaultKit.cpp
+    src/ui/MainView.cpp
     src/ui/RackView.cpp)
-target_sources(Studio PRIVATE src/Main.cpp src/ui/MainView.cpp ${UI_SOURCES} ${ENGINE_SOURCES})
+target_sources(Studio PRIVATE src/Main.cpp ${UI_SOURCES} ${ENGINE_SOURCES})
 target_include_directories(Studio PRIVATE src)
 target_compile_definitions(Studio PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 target_link_libraries(Studio
@@ -53,6 +56,7 @@ target_link_libraries(Tests
     PRIVATE
         juce::juce_audio_devices
         juce::juce_audio_formats
+        juce::juce_audio_utils
         juce::juce_gui_basics
     PUBLIC
         juce::juce_recommended_config_flags

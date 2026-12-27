@@ -70,7 +70,6 @@ RackView::RackView (Engine& e) : engine (e)
 
         row.volume = std::make_unique<juce::Slider> (juce::Slider::RotaryVerticalDrag, juce::Slider::NoTextBox);
         row.volume->setRange (0.0, 100.0, 1.0);
-        row.volume->setValue (juce::roundToInt (engine.getVolume (c) * 100.0f), juce::dontSendNotification);
         row.volume->setDoubleClickReturnValue (true, channelInfo (c).volume);
         row.volume->setColour (juce::Slider::rotarySliderFillColourId, channelInfo (c).colour);
         row.volume->setColour (juce::Slider::rotarySliderOutlineColourId, colours::background);
@@ -89,6 +88,7 @@ RackView::RackView (Engine& e) : engine (e)
         }
     }
 
+    syncControls();
     shownPattern = engine.getPattern();
     startTimerHz (60);
 }
@@ -175,6 +175,14 @@ void RackView::choose (int channel)
 
     if (onChannelChosen != nullptr)
         onChannelChosen (channel);
+
+    repaint();
+}
+
+void RackView::syncControls()
+{
+    for (int c = 0; c < Engine::numChannels; ++c)
+        rows[(size_t) c].volume->setValue (juce::roundToInt (engine.getVolume (c) * 100.0f), juce::dontSendNotification);
 
     repaint();
 }

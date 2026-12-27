@@ -1,13 +1,16 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
+#include <array>
 #include "engine/DeviceKeeper.h"
 #include "engine/Engine.h"
+#include "RackView.h"
 #include "StatusLine.h"
 
-/** The whole window content: transport, one loaded sound and a message line.
-    Owns the engine and the audio device. */
+/** The whole window content: transport and patterns, the channel rack and a
+    message line. Owns the engine and the audio device. */
 class MainView : public juce::Component,
-                 private juce::ChangeListener
+                 private juce::ChangeListener,
+                 private juce::Timer
 {
 public:
     MainView();
@@ -16,6 +19,8 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
+
+    void showDemoBeat();                                   // a simple beat in P1, for pictures of the window
 
 private:
     struct EngineSource : juce::AudioSource
@@ -38,10 +43,14 @@ private:
     };
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override;   // the audio device changed
+    void timerCallback() override;                                     // the position display
     void togglePlay();
+    void choosePattern (int pattern);
     void chooseSample();
-    void load (const juce::File&);
+    bool load (int channel, const juce::File&);
+    void showChannel();                                    // the header follows the selected channel
     void showMessage (const juce::String&);
+    void refreshMessage();
 
     Engine engine;
     EngineSource source { engine };
@@ -52,11 +61,14 @@ private:
 
     juce::TextButton playButton { "Play" };
     juce::Slider tempo;
+    juce::Label position;
+    std::array<juce::TextButton, Engine::numPatterns> patternButtons;
+    juce::Label rackTitle, soundName, message;
     juce::TextButton loadButton;
-    juce::Label fileName, message;
+    RackView rack { engine };
+    std::array<juce::String, Engine::numChannels> soundNames;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::File lastFolder;
-    bool hasSample = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainView)
 };

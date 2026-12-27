@@ -38,4 +38,29 @@ public:
         g.setColour (fill);
         g.fillRoundedRectangle (b.getLocalBounds().toFloat(), 8.0f);
     }
+
+    // A small knob like on a channel rack: the arc shows the level, the line points at it.
+    void drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height, float value,
+                           float startAngle, float endAngle, juce::Slider& slider) override
+    {
+        const auto area = juce::Rectangle<int> (x, y, width, height).toFloat();
+        const auto centre = area.getCentre();
+        const float radius = juce::jmin (area.getWidth(), area.getHeight()) * 0.5f - 3.0f;
+        const float angle = startAngle + value * (endAngle - startAngle);
+        const juce::PathStrokeType stroke (2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+
+        g.setColour (colours::button);
+        g.fillEllipse (juce::Rectangle<float> (radius * 1.5f, radius * 1.5f).withCentre (centre));
+
+        juce::Path track, filled;
+        track.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, startAngle, endAngle, true);
+        filled.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, startAngle, angle, true);
+        g.setColour (slider.findColour (juce::Slider::rotarySliderOutlineColourId));
+        g.strokePath (track, stroke);
+        g.setColour (slider.findColour (juce::Slider::rotarySliderFillColourId));
+        g.strokePath (filled, stroke);
+
+        g.setColour (colours::text);
+        g.drawLine ({ centre, centre.getPointOnCircumference (radius * 0.7f, angle) }, 2.0f);
+    }
 };

@@ -22,6 +22,7 @@ public:
     void drag (juce::Point<int> from, juce::Point<int> to, bool erase);
     int selectedChannel() const                              { return selected; }
     void refresh();                                          // follows the playing step
+    void syncControls();                                     // knobs and lights follow the engine
 
     std::function<void (int channel)> onChannelChosen;
     std::function<void (int channel)> onSilentChannel;       // a step was put where there is no sound
