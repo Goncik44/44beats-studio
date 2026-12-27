@@ -22,6 +22,7 @@ public:
     ~BackgroundLoader() override;
 
     void request (int target, const juce::File& file);
+    void cancel (int target);                        // nothing for this target will arrive
     bool take (Loaded& out);                         // false when nothing is ready
     bool isBusy() const;                             // something still to load or to take
 

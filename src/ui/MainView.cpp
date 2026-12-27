@@ -38,7 +38,7 @@ namespace
     {
         auto area = belowBar (window);
         area.removeFromLeft (browserWidth + margin);
-        return area.removeFromTop (headerHeight + RackView::preferredHeight + margin);
+        return area.removeFromTop (headerHeight + (Engine::defaultChannels * RackView::rowHeight) + margin);
     }
 }
 
@@ -77,11 +77,9 @@ MainView::MainView() : browserModel (browserSettings())
     message.setColour (juce::Label::textColourId, colours::muted);
 
     rack.onChannelChosen = [this] (int) { grabKeyboardFocus(); showChannel(); };
-    rack.onFileDropped = [this] (int channel, const juce::File& file)
-    {
-        showChannel();
-        load (channel, file, true);
-    };
+    rack.onFileDropped = [this] (int index, const juce::File& file) { dropSound (index, file); };
+    rack.onAddChannel = [this] { grabKeyboardFocus(); addChannel(); };
+    rack.onRemoveChannel = [this] (int index) { removeChannel (index); };
 
     browser.onPreview = [this] (const juce::File& file) { loader.request (previewTarget, file); };
     browser.onChoose = [this] (const juce::File& file) { load (rack.selectedChannel(), file, true); };
@@ -89,9 +87,9 @@ MainView::MainView() : browserModel (browserSettings())
     browser.onAddFolder = [this] { chooseFolder(); };
     browser.onFoldersChanged = [this] { scanFolders(); };
     browser.onLeaveSearch = [this] { grabKeyboardFocus(); };
-    rack.onSilentChannel = [this] (int channel)
+    rack.onSilentChannel = [this] (int index)
     {
-        showMessage (utf8 ("Kanał ") + utf8 (channelInfo (channel).name)
+        showMessage (utf8 ("Kanał ") + channels[index].name
                      + utf8 (" nie ma dźwięku. Kliknij jego nazwę, potem „Wczytaj dźwięk”."));
     };
 
@@ -116,14 +114,9 @@ MainView::MainView() : browserModel (browserSettings())
 
     const auto kit = defaultKit (packs);
 
-    for (int c = 0; c < Engine::defaultChannels; ++c)
-    {
-        engine.setVolume (c, (float) channelInfo (c).volume / 100.0f);
-        engine.setCutsItself (c, channelInfo (c).cutsItself);
-
-        if (kit[(size_t) c] != juce::File())
-            load (c, kit[(size_t) c], false);
-    }
+    for (int i = 0; i < Engine::defaultChannels; ++i)
+        if (kit[(size_t) i] != juce::File())
+            load (i, kit[(size_t) i], false);
 
     rack.syncControls();
     scanFolders();
@@ -193,7 +186,7 @@ void MainView::resized()
     header.removeFromRight (12);
     soundName.setBounds (header);
     soundName.setJustificationType (juce::Justification::centredRight);
-    rack.setBounds (panel.removeFromTop (RackView::preferredHeight));
+    rack.setBounds (panel.removeFromTop ((Engine::defaultChannels * RackView::rowHeight)));
 }
 
 bool MainView::keyPressed (const juce::KeyPress& key)
@@ -270,15 +263,14 @@ void MainView::collectResults()
         {
             engine.preview (std::move (item.sample));
         }
-        else
+        else if (const int index = channels.indexOfSlot (item.target); index >= 0)
         {
-            const auto channel = (size_t) item.target;
             engine.setSample (item.target, std::move (item.sample));
-            soundNames[channel] = item.file.getFileName();
+            channels.setSound (index, item.file);
             showChannel();
             rack.repaint();
 
-            if (playWhenReady[channel])
+            if (playWhenReady[(size_t) item.target])
             {
                 showMessage ({});
                 engine.audition (item.target);
@@ -347,8 +339,8 @@ void MainView::togglePlay()
     {
         bool anySound = false;
 
-        for (int c = 0; c < Engine::defaultChannels; ++c)
-            anySound = anySound || engine.hasSample (c);
+        for (const auto& strip : channels.strips())
+            anySound = anySound || engine.hasSample (strip.slot);
 
         if (! anySound)
         {
@@ -379,37 +371,87 @@ void MainView::choosePattern (int pattern)
 
 void MainView::chooseSample()
 {
-    const int channel = rack.selectedChannel();
-    chooser = std::make_unique<juce::FileChooser> (utf8 ("Wybierz dźwięk: ") + utf8 (channelInfo (channel).name),
+    const int slot = channels[rack.selectedChannel()].slot;
+    chooser = std::make_unique<juce::FileChooser> (utf8 ("Wybierz dźwięk: ") + channels[rack.selectedChannel()].name,
                                                    lastFolder, "*.wav;*.aif;*.aiff;*.flac;*.mp3");
 
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                          [this, channel] (const juce::FileChooser& finished)
+                          [this, slot] (const juce::FileChooser& finished)
                           {
                               const auto file = finished.getResult();
 
                               if (file != juce::File())
                               {
                                   lastFolder = file.getParentDirectory();
-                                  load (channel, file, true);
+                                  load (channels.indexOfSlot (slot), file, true);
                               }
 
                               grabKeyboardFocus();
                           });
 }
 
-void MainView::load (int channel, const juce::File& file, bool playIt)
+void MainView::load (int index, const juce::File& file, bool playIt)
 {
-    playWhenReady[(size_t) channel] = playIt;
-    loader.request (channel, file);      // the result is picked up by the timer
+    if (index < 0 || index >= channels.size())
+        return;
+
+    const int slot = channels[index].slot;
+    playWhenReady[(size_t) slot] = playIt;
+    loader.request (slot, file);      // the result is picked up by the timer
+}
+
+void MainView::dropSound (int index, const juce::File& file)
+{
+    if (index >= channels.size())
+    {
+        addChannel();
+        index = rack.selectedChannel();
+    }
+
+    showChannel();
+    load (index, file, true);
+}
+
+void MainView::addChannel()
+{
+    const int index = channels.add();
+
+    if (index < 0)
+        return;
+
+    rack.rebuild();
+    rack.select (index);
+    channelsChanged();
+}
+
+void MainView::removeChannel (int index)
+{
+    if (index < 0 || index >= channels.size())
+        return;
+
+    const int slot = channels[index].slot;
+
+    if (channels.remove (index))
+    {
+        loader.cancel (slot);         // a sound still on its way must not land on a later channel
+        rack.rebuild();
+        channelsChanged();
+    }
+}
+
+void MainView::channelsChanged()
+{
+    resized();
+    repaint();
+    showChannel();
 }
 
 void MainView::showChannel()
 {
-    const int channel = rack.selectedChannel();
-    const auto& sound = soundNames[(size_t) channel];
+    const auto& strip = channels[rack.selectedChannel()];
 
-    soundName.setText (utf8 (channelInfo (channel).name) + ": " + (sound.isEmpty() ? utf8 ("brak dźwięku") : sound),
+    soundName.setText (strip.name + ": " + (strip.sound == juce::File() ? utf8 ("brak dźwięku")
+                                                                         : strip.sound.getFileName()),
                        juce::dontSendNotification);
 }
 

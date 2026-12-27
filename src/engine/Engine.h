@@ -52,6 +52,7 @@ public:
     void setMuted (int channel, bool muted) noexcept;
     bool isMuted (int channel) const noexcept;
     void setCutsItself (int channel, bool cuts) noexcept;
+    bool getCutsItself (int channel) const noexcept    { return isChannel (channel) && channels[(size_t) channel].cutsItself; }
 
     void audition (int channel, int pitch = 0) noexcept;   // one preview at a time, even when stopped
 

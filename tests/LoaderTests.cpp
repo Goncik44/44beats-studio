@@ -65,6 +65,21 @@ struct LoaderTests : juce::UnitTest
             expect (all[1].result.failed() && all[1].sample == nullptr);
         }
 
+        beginTest ("a cancelled load never arrives");
+        {
+            BackgroundLoader loader;
+            loader.request (3, first);
+            loader.cancel (3);
+            expectEquals ((int) waitForAll (loader).size(), 0);
+
+            loader.request (3, first);
+            juce::Thread::sleep (100);                  // loaded, but not yet taken
+            loader.cancel (3);
+            loader.request (4, second);
+            const auto all = waitForAll (loader);
+            expect (all.size() == 1 && all[0].target == 4);
+        }
+
         beginTest ("for one target only the newest request is delivered");
         {
             BackgroundLoader loader;

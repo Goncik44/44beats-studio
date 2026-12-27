@@ -53,7 +53,11 @@ private:
     void togglePlay();
     void choosePattern (int pattern);
     void chooseSample();
-    void load (int channel, const juce::File&, bool playWhenReady);
+    void load (int index, const juce::File&, bool playWhenReady);   // index in the channel list
+    void dropSound (int index, const juce::File&);         // index past the end: a new channel
+    void addChannel();
+    void removeChannel (int index);
+    void channelsChanged();
     void collectResults();                                 // from the loader and the folder scan
     void scanFolders();
     void chooseFolder();
@@ -74,14 +78,14 @@ private:
     std::array<juce::TextButton, Engine::numPatterns> patternButtons;
     juce::Label rackTitle, soundName, message;
     juce::TextButton loadButton;
-    RackView rack { engine };
+    ChannelList channels { engine };
+    RackView rack { engine, channels };
     BrowserModel browserModel;
     BrowserView browser { browserModel };
     BackgroundLoader loader;
     LibraryScan scan;
-    std::array<bool, Engine::defaultChannels> playWhenReady {};
+    std::array<bool, Engine::maxChannels> playWhenReady {};   // by engine slot
     bool packsOpened = false;
-    std::array<juce::String, Engine::defaultChannels> soundNames;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::File lastFolder;
     bool silentHint = false;                               // "nothing to hear" is on screen

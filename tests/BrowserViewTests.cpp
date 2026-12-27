@@ -1,6 +1,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "ui/BrowserView.h"
 #include "ui/RackView.h"
+#include "model/ChannelList.h"
 
 struct BrowserViewTests : juce::UnitTest
 {
@@ -115,7 +116,8 @@ struct BrowserViewTests : juce::UnitTest
             expectEquals (left, 3);
 
             Engine engine;
-            RackView rack (engine);
+            ChannelList channels (engine);
+            RackView rack (engine, channels);
 
             for (auto* child : rack.getChildren())
                 expect (child->getMouseClickGrabsKeyboardFocus());   // the click climbs to the window
@@ -124,8 +126,9 @@ struct BrowserViewTests : juce::UnitTest
         beginTest ("a sound dropped on a row of the rack goes to that channel");
         {
             Engine engine;
-            RackView rack (engine);
-            rack.setSize (672, RackView::preferredHeight);
+            ChannelList channels (engine);
+            RackView rack (engine, channels);
+            rack.setSize (672, rack.preferredHeight());
 
             int channel = -1;
             juce::File dropped;

@@ -31,6 +31,14 @@ void BackgroundLoader::request (int target, const juce::File& file)
     notify();
 }
 
+void BackgroundLoader::cancel (int target)
+{
+    const juce::ScopedLock sl (lock);
+    wanted.erase (target);                           // a file being read now no longer matches
+    std::erase (queue, target);
+    std::erase_if (done, [target] (const Loaded& item) { return item.target == target; });
+}
+
 bool BackgroundLoader::take (Loaded& out)
 {
     const juce::ScopedLock sl (lock);

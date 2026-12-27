@@ -24,6 +24,7 @@ set(ENGINE_SOURCES
     src/engine/Clock.cpp
     src/engine/DeviceKeeper.cpp
     src/engine/Engine.cpp
+    src/model/ChannelList.cpp
     src/engine/SampleLoader.cpp)
 set(TEST_SOURCES
     tests/TestMain.cpp
