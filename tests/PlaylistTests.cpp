@@ -136,6 +136,66 @@ struct PlaylistTests : juce::UnitTest
             engine.setSongMode (false);
             engine.setStartBar (0);
         }
+
+        // 120 BPM at 48 kHz: twenty blocks of 4800 samples are a bar.
+        juce::AudioBuffer<float> block (2, 4800);
+        const auto playBars = [&] (int count)
+        {
+            for (int i = 0; i < count * 20; ++i)
+                engine.process (block);
+        };
+        const auto playSong = [&] (int fromBar)
+        {
+            clear();
+
+            for (int bar = 0; bar < 60; ++bar)
+                engine.setClip (0, bar, 0);
+
+            engine.prepare (48000, 4800);
+            engine.setBpm (120);
+            engine.setSongMode (true);
+            engine.setStartBar (fromBar);
+            engine.setPlaying (true);
+            engine.process (block);
+        };
+        const auto stopSong = [&]
+        {
+            engine.setPlaying (false);
+            engine.process (block);
+            engine.setSongMode (false);
+            engine.setStartBar (0);
+        };
+
+        beginTest ("a view scrolled away from the song is left where it is");
+        {
+            playSong (30);
+            PlaylistView view (engine);
+            view.setSize (900, 240);
+            view.follow();
+            expect (view.firstVisibleX() > 0);
+            view.showStart();                                   // the user scrolls elsewhere
+            playBars (1);
+            view.follow();
+            expectEquals (view.firstVisibleX(), 0);
+            stopSong();
+        }
+
+        beginTest ("the view holds still while the mouse button is down on it");
+        {
+            playSong (0);
+            PlaylistView view (engine);
+            view.setSize (900, 240);
+            view.follow();
+            view.grid().press (view.grid().cellBounds (2, 3).getCentre(), false);
+            playBars (30);
+            view.follow();
+            expectEquals (view.firstVisibleX(), 0);
+            view.grid().release();
+            playBars (1);
+            view.follow();
+            expect (view.firstVisibleX() > 0);                  // and follows again afterwards
+            stopSong();
+        }
     }
 };
 

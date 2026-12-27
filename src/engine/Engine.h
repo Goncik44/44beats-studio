@@ -17,7 +17,7 @@ struct Note
     NoteType type = NoteType::normal;
 };
 
-/** The channel rack as sound: up to sixteen channels, four patterns of sixteen steps.
+/** The channel rack as sound: up to sixteen channels, eight patterns of sixteen steps.
     process() runs on the audio thread and never allocates, frees, waits or
     touches the disk; everything else is for the window thread. The patterns and
     channel settings live here, so the window always shows what is playing. */

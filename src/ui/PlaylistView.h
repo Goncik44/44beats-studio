@@ -18,6 +18,7 @@ public:
     void press (juce::Point<int>, bool erase);
     void drag (juce::Point<int>);
     void release()                                   { mode = Mode::none; }
+    bool isHeld() const                              { return mode != Mode::none; }   // a button is down on it
 
     std::function<void()> onEdit;                    // the clips changed
 
@@ -51,7 +52,7 @@ public:
 
     PlaylistGrid& grid()                             { return bars; }
     void refresh();                                  // the pattern, the mode or the clips changed
-    void follow();                                   // keeps the playing bar in view
+    void follow();                                   // keeps the playing bar in view, unless scrolled away
     void showStart()                                 { viewport.setViewPosition (0, 0); }
     int firstVisibleX() const                        { return viewport.getViewPositionX(); }
 
@@ -67,6 +68,7 @@ private:
     PlaylistGrid bars;
     juce::Viewport viewport;
     juce::Label title, hint;
+    int followedBar = -1;                            // the bar follow() saw last
     int shownBar = -1, shownStep = -1, shownPattern = 0, shownStart = 0, shownScroll = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PlaylistView)

@@ -89,3 +89,24 @@
 - Final: minor (deferred): the window wiring for adding, removing and late loads has no tests
 - Na etap 5: `ChannelList` musi umieć odtworzyć zapisaną listę kanałów; `playTick` ma dostawać numer patternu jako parametr (playlista gra kilka naraz); piano roll ma pamiętać pattern od naciśnięcia myszy.
 
+## Etap 5
+
+- 8 patternów; prawy klik w przycisk patternu kopiuje do niego wybrany pattern.
+- Playlista: 5 ścieżek, 128 taktów. Utwór kończy się na ostatnim klocku i gra od początku. Ten sam pattern dwa razy w takcie gra raz.
+- PAT/SONG (klawisz L) zatrzymuje granie. Klik w numer taktu ustawia, skąd rusza Play.
+- Na dole okna jest playlista albo piano roll, gdy jest otwarty (F5 / F7).
+- Projekt to plik `.44beats` (JSON), domyślnie w `Dokumenty\44beats studio`. Dźwięki są zapisane jako ścieżki, nie są kopiowane do projektu.
+- Nowy, Otwórz i zamknięcie programu pytają o niezapisane zmiany; samo przełączenie patternu lub PAT/SONG nie jest zmianą.
+- Ruling: the save questions live in src/model/ProjectActions with injected dialogs - their order is tested without any window - cost if wrong: one extra small class.
+- Ruling: playlist rows stretch with the panel (32..56 px) - a fixed height left half the panel empty - cost if wrong: none.
+- Final: fixed (RED→GREEN, suite 751/751): a save that was cut short (full disk) replaced the last good file and said it had saved; while a song played the playlist jumped back to the playing bar, so a drag could paint or erase many bars.
+- Final: Ruling: closing in the milliseconds before a just-chosen sound has loaded asks nothing - the project does not hold that sound yet - cost if wrong: one sound to choose again.
+- Final: Ruling: the song loops to bar 1, not to the chosen start bar - as FL plays the whole song - cost if wrong: replaying one part means choosing the start again.
+- Final: Ruling: the start bar is not saved with the project - it is where you listen from, not part of the song - cost if wrong: one click after opening.
+- Final: Ruling: two patterns hitting one channel together are louder, and pitched rolls can clip - the mixer and limiter come in stage 6 - cost if wrong: distortion on busy bars.
+- Final: Ruling: copying a pattern replaces the target without a second question (the menu says so), missing sounds are reported in the status line only, pressing N in the save question means "Nie zapisuj" (usual dialog shortcut) - cost if wrong: there is no undo for a copy or a discard.
+- Final: minor (deferred): erasing the song's last bar while it plays jumps to bar 1 in mid-bar
+- Final: minor (deferred): a typed name with another ending gets `.44beats` added, and a file of that longer name would be replaced without asking
+- Final: minor (deferred): the window wiring for New/Open (stopping loads of the old project) has no automated test
+- Na etap 6: eksport do WAV ma grać piosenkę raz do końca (dziś silnik zapętla); mikser musi trafić do pliku projektu i do `writeProject`, inaczej jego zmiany nie będą liczone jako niezapisane.
+

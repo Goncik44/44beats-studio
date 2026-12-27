@@ -238,6 +238,34 @@ struct ProjectTests : juce::UnitTest
             expect (engine.getStep (0, 0, 0));
         }
 
+        beginTest ("a save cut short leaves the last good file alone");
+        {
+            Engine engine;
+            ChannelList channels (engine);
+            ProjectSession session (engine, channels);
+            session.startNew();
+            const auto file = folder.getChildFile ("keep.44beats");
+            engine.setStep (0, 0, 0, true);
+            expect (session.save (file).wasOk());
+            const auto good = file.loadFileAsString();
+            engine.setStep (0, 0, 4, true);
+            const int filesBefore = folder.getNumberOfChildFiles (juce::File::findFiles);
+
+            // A full disk: part of the text lands and nothing complains.
+            session.writeTemporary = [] (const juce::File& f, const juce::String& text)
+            {
+                return f.replaceWithText (text.substring (0, 100));
+            };
+            expect (session.save (file).failed());
+            expect (file.loadFileAsString() == good);
+            expect (session.isDirty());
+
+            session.writeTemporary = [] (const juce::File&, const juce::String&) { return false; };
+            expect (session.save (file).failed());
+            expect (file.loadFileAsString() == good);
+            expectEquals (folder.getNumberOfChildFiles (juce::File::findFiles), filesBefore);
+        }
+
         folder.deleteRecursively();
     }
 };

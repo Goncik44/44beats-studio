@@ -228,16 +228,37 @@ juce::Result readProject (const juce::String& text, Engine& engine, ChannelList&
 }
 
 //==============================================================================
-ProjectSession::ProjectSession (Engine& e, ChannelList& c) : engine (e), channels (c) {}
+ProjectSession::ProjectSession (Engine& e, ChannelList& c) : engine (e), channels (c)
+{
+    writeTemporary = [] (const juce::File& file, const juce::String& text)
+    {
+        juce::FileOutputStream stream (file);
+
+        if (! stream.openedOk() || ! stream.write (text.toRawUTF8(), text.getNumBytesAsUTF8()))
+            return false;
+
+        stream.flush();                              // errors show up here, not when it is closed
+        return stream.getStatus().wasOk();
+    };
+}
 
 bool ProjectSession::isDirty() const     { return writeProject (engine, channels, false) != saved; }
 void ProjectSession::markSaved()         { saved = writeProject (engine, channels, false); }
 
 juce::Result ProjectSession::save (const juce::File& file)
 {
-    if (file.isDirectory() || file.getParentDirectory().createDirectory().failed()
-        || ! file.replaceWithText (writeProject (engine, channels)))     // written aside, then moved over
-        return juce::Result::fail (utf8 ("Nie udało się zapisać: ") + file.getFullPathName());
+    const auto failed = juce::Result::fail (utf8 ("Nie udało się zapisać: ") + file.getFullPathName());
+
+    if (file.isDirectory() || file.getParentDirectory().createDirectory().failed())
+        return failed;
+
+    // Written aside and read back: the old file is given up only for a complete new one.
+    const auto text = writeProject (engine, channels);
+    const juce::TemporaryFile temporary (file);
+
+    if (! writeTemporary (temporary.getFile(), text) || temporary.getFile().loadFileAsString() != text
+        || ! temporary.overwriteTargetFileWithTemporary())
+        return failed;
 
     current = file;
     markSaved();

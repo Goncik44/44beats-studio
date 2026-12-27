@@ -20,6 +20,10 @@ public:
     void markSaved();                            // what is there now counts as saved
 
     juce::Result save (const juce::File&);
+
+    /** Writes the text to a new file and says whether that worked. Tests stand a full disk in here. */
+    std::function<bool (const juce::File&, const juce::String&)> writeTemporary;
+
     juce::Result open (const juce::File&);
     void startNew();                             // the five starting channels, no notes
 

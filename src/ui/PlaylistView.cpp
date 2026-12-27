@@ -208,10 +208,30 @@ void PlaylistView::follow()
     const int bar = engine.getPlayingBar();
 
     if (bar < 0)
+    {
+        followedBar = -1;
+        return;
+    }
+
+    if (bars.isHeld())          // moving under a held button would paint bars never pointed at
         return;
 
-    const auto cell = bars.cellBounds (0, bar);
+    const int before = std::exchange (followedBar, bar);
     const auto view = viewport.getViewArea();
+
+    // Whoever scrolled away from the song is left there, until the song is back in view.
+    const auto visible = [&] (int b)
+    {
+        return view.getHorizontalRange().intersects (bars.cellBounds (0, b).getHorizontalRange());
+    };
+
+    if (before >= 0 && ! visible (before) && ! visible (bar))
+    {
+        followedBar = before;
+        return;
+    }
+
+    const auto cell = bars.cellBounds (0, bar);
 
     if (cell.getX() < view.getX() || cell.getRight() > view.getRight())
         viewport.setViewPosition (cell.getX(), viewport.getViewPositionY());
