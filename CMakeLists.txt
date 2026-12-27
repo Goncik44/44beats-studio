@@ -27,7 +27,7 @@ set(TEST_SOURCES
 juce_add_gui_app(Studio
     PRODUCT_NAME "44beats studio"
     COMPANY_NAME "44beats")
-target_sources(Studio PRIVATE src/Main.cpp ${ENGINE_SOURCES})
+target_sources(Studio PRIVATE src/Main.cpp src/ui/MainView.cpp ${ENGINE_SOURCES})
 target_include_directories(Studio PRIVATE src)
 target_compile_definitions(Studio PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 target_link_libraries(Studio

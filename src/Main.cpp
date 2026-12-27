@@ -1,15 +1,15 @@
-#include <juce_gui_basics/juce_gui_basics.h>
+#include "ui/MainView.h"
+#include "ui/Theme.h"
 
 class MainWindow : public juce::DocumentWindow
 {
 public:
     MainWindow()
-        : DocumentWindow ("44beats studio", juce::Colour (0xff171b22), DocumentWindow::allButtons)
+        : DocumentWindow ("44beats studio", colours::background, DocumentWindow::allButtons)
     {
         setUsingNativeTitleBar (true);
 
-        auto* content = new juce::Component();
-        content->setSize (1280, 800);
+        auto* content = new MainView();
         setContentOwned (content, true);
 
         setResizable (true, false);
@@ -22,6 +22,8 @@ public:
                 setFullScreen (true);
 
         setVisible (true);
+
+        content->grabKeyboardFocus();
     }
 
     void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
@@ -33,10 +35,20 @@ public:
     const juce::String getApplicationName() override    { return "44beats studio"; }
     const juce::String getApplicationVersion() override { return "0.1.0"; }
 
-    void initialise (const juce::String&) override { window = std::make_unique<MainWindow>(); }
-    void shutdown() override                       { window.reset(); }
+    void initialise (const juce::String&) override
+    {
+        juce::LookAndFeel::setDefaultLookAndFeel (&theme);
+        window = std::make_unique<MainWindow>();
+    }
+
+    void shutdown() override
+    {
+        window.reset();
+        juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+    }
 
 private:
+    Theme theme;
     std::unique_ptr<MainWindow> window;
 };
 
