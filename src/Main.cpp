@@ -24,6 +24,7 @@ public:
         setVisible (true);
 
         content->grabKeyboardFocus();
+        content->startMcpIfRemembered();
     }
 
     void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }

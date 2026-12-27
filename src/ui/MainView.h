@@ -8,6 +8,8 @@
 #include "engine/Engine.h"
 #include "model/ProjectActions.h"
 #include "plugins/Plugins.h"
+#include "remote/Mcp.h"
+#include "remote/McpServer.h"
 #include "BrowserView.h"
 #include "ChannelUse.h"
 #include "MixerView.h"
@@ -54,6 +56,8 @@ public:
     void openSomeSounds();                                 // once, for the same pictures
     void putPlugin (const juce::File&);                    // on the selected channel if empty, else a new one
     bool openProject (const juce::File&);
+    void startMcpIfRemembered();                           // control by Claude, if left switched on
+    juce::String answerMcp (const juce::String&);          // one MCP message, on the window thread
     void chooseSound (const juce::File&);                  // a double click on it in the browser
 
 private:
@@ -82,6 +86,8 @@ private:
     void choosePattern (int pattern);
     void chooseSample();
     void showPluginMenu();
+    void switchMcp (bool on);
+    void showOutsideChanges();                             // after Claude changed something
     void choosePluginFolder();
     juce::Array<juce::File> pluginFolders() const;
     bool openPluginWindow();                               // of the selected channel
@@ -148,6 +154,7 @@ private:
     int titleWait = 0;                                     // timer ticks until the title is checked
     juce::File lastFolder;
     bool silentHint = false;                               // "nothing to hear" is on screen
+    McpServer mcp { [this] (const juce::String& m) { return answerMcp (m); } };   // last: stops first
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainView)
 };

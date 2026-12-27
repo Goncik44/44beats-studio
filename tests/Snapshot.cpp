@@ -66,6 +66,14 @@ struct SnapshotTool : juce::UnitTest
 
             view.showDemoBeat();                                  // saved again, so New asks nothing
 
+            // What Claude changes over MCP shows in the window.
+            const auto answer = view.answerMcp (R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"set_transport","arguments":{"bpm":93,"pattern":2}}})");
+            expect (answer.contains ("Done"), answer);
+            view.answerMcp (R"({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"set_notes","arguments":{"pattern":2,"channel":"Kick","notes":[{"step":1},{"step":7},{"step":11}]}}})");
+            expect (view.hasUnsavedChanges());
+            picture ("mcp", 1280, 800);
+            view.showDemoBeat();
+
             // A project whose plugin is not here: a double click in the browser must not replace it.
             const auto temp = juce::File::createTempFile ("missing");
             temp.createDirectory();

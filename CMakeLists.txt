@@ -29,6 +29,8 @@ set(ENGINE_SOURCES
     src/model/ProjectActions.cpp
     src/model/WavExport.cpp
     src/plugins/Plugins.cpp
+    src/remote/Mcp.cpp
+    src/remote/McpServer.cpp
     src/engine/SampleLoader.cpp)
 set(TEST_SOURCES
     tests/TestMain.cpp
@@ -40,6 +42,7 @@ set(TEST_SOURCES
     tests/InstrumentTests.cpp
     tests/EffectsTests.cpp
     tests/LoaderTests.cpp
+    tests/McpTests.cpp
     tests/MixerTests.cpp
     tests/PianoRollTests.cpp
     tests/ProjectTests.cpp
@@ -77,6 +80,7 @@ juce_add_console_app(Tests)
 target_sources(Tests PRIVATE ${TEST_SOURCES} ${UI_SOURCES} ${ENGINE_SOURCES})
 target_include_directories(Tests PRIVATE src)
 target_compile_definitions(Tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1
+        JUCE_MODAL_LOOPS_PERMITTED=1
     "TEST_SYNTH_PATH=\"${CMAKE_BINARY_DIR}/TestSynth_artefacts/$<CONFIG>/VST3/44beats test synth.vst3\"")
 target_link_libraries(Tests
     PRIVATE

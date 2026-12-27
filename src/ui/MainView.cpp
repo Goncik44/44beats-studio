@@ -674,6 +674,8 @@ void MainView::showFileMenu()
     add (4, "Zapisz jako...", "Ctrl+Shift+S");
     menu.addSeparator();
     add (5, "Eksportuj WAV...", "Ctrl+E");
+    menu.addSeparator();
+    menu.addItem (6, "Sterowanie przez Claude (MCP)", true, mcp.port() != 0);
 
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (fileButton),
                         [safe = juce::Component::SafePointer<MainView> (this)] (int chosen)
@@ -686,6 +688,7 @@ void MainView::showFileMenu()
                             else if (chosen == 3)  safe->actions.save();
                             else if (chosen == 4)  safe->actions.saveAs();
                             else if (chosen == 5)  safe->chooseExportFile();
+                            else if (chosen == 6)  safe->switchMcp (safe->mcp.port() == 0);
                         });
 }
 
@@ -1205,4 +1208,73 @@ void MainView::refreshMessage()
         : utf8 ("Klik w nazwę kanału: piano roll. Dźwięk: dwuklik lub przeciągnij na kanał. Spacja: Play. L: PAT/SONG. F9: mikser.");
 
     message.setText (text.isNotEmpty() ? text : hint, juce::dontSendNotification);
+}
+
+static juce::File mcpSwitchFile()
+{
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+               .getChildFile ("44beats studio").getChildFile ("mcp-on.txt");
+}
+
+void MainView::startMcpIfRemembered()
+{
+    if (mcpSwitchFile().existsAsFile())
+        switchMcp (true);
+}
+
+void MainView::switchMcp (bool on)
+{
+    if (! on)
+    {
+        mcp.stop();
+        mcpSwitchFile().deleteFile();
+        showMessage (utf8 ("Sterowanie przez Claude wyłączone."));
+        return;
+    }
+
+    if (! mcp.start())
+    {
+        showMessage (utf8 ("Nie udało się włączyć sterowania: port jest zajęty (drugie okno programu?)."));
+        return;
+    }
+
+    mcpSwitchFile().create();
+    showMessage (utf8 ("Claude może teraz sterować programem (tylko z tego komputera)."));
+}
+
+juce::String MainView::answerMcp (const juce::String& request)
+{
+    McpHost host { engine, channels,
+                   [this] () -> const std::vector<SoundFile>& { return browserModel.files(); },
+                   [this] (const juce::File& file)
+                   {
+                       if (loader.isBusy())
+                           return juce::Result::fail ("Sounds are still loading, try again in a moment");
+
+                       return exportWav (engine, channels, file, session.makePlugin);
+                   },
+                   [] { return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("44beats studio"); },
+                   [this] { showOutsideChanges(); },
+                   [this] (int slot) { loader.cancel (slot); } };
+
+    return handleMcp (request, host);
+}
+
+void MainView::showOutsideChanges()
+{
+    playButton.setButtonText (engine.isPlaying() ? "Stop" : "Play");
+    silentHint = false;
+    tempo.setValue (engine.getBpm(), juce::dontSendNotification);
+    rack.rebuild();
+    choosePattern (engine.getPattern());
+    showMode();
+    mixer.rebuild();
+    pluginWindows.sync();
+    pianoRoll.grid().repaint();
+    playlist.refresh();
+    resized();
+    repaint();
+    showChannel();
+    showTitle();
+    showMessage (utf8 ("Claude zmienił projekt."));
 }

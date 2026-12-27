@@ -152,3 +152,11 @@
 - Final: minor (deferred): no wait cursor while a project with plugins opens
 - Na etap 8: instalator musi brać tylko program (nie testową wtyczkę); otwieranie projektu dwuklikiem może użyć `MainView::openProject`; folder `claude music master` to ustawienie z tego komputera.
 
+
+## MCP (sterowanie przez Claude)
+
+- Plik → „Sterowanie przez Claude (MCP)”. Wyłączone, dopóki użytkownik go nie włączy; wybór zapamiętany (`%APPDATA%\44beats studio\mcp-on.txt`).
+- Adres: `http://127.0.0.1:47844/mcp`, tylko ten komputer. Żądania ze stron WWW (nagłówek Origin, obcy Host) są odrzucane. Każdy program na tym komputerze może się połączyć, gdy sterowanie jest włączone.
+- Narzędzia: get_project, set_transport, set_notes, set_playlist, set_mixer, find_sounds, load_sound, export_wav. Dźwięki tylko z przeglądarki, eksport zawsze do nowego pliku w `Muzyka\44beats studio`.
+- Ruling: no tool removes channels, loads plugins, or opens/saves/starts projects - nothing of the user's can be lost but notes, mixer and playlist of the open project - cost if wrong: the user does those by hand.
+- Ruling: set_notes and set_playlist replace (there is no undo in the program yet) - cost if wrong: a pattern the user made by hand is overwritten when asked for a new one.
