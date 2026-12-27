@@ -15,7 +15,10 @@ FetchContent_Declare(JUCE
 FetchContent_MakeAvailable(JUCE)
 
 # Sources shared by the app and the tests. Later tasks append here.
-set(ENGINE_SOURCES)
+set(ENGINE_SOURCES src/engine/Clock.cpp)
+set(TEST_SOURCES
+    tests/TestMain.cpp
+    tests/ClockTests.cpp)
 
 juce_add_gui_app(Studio
     PRODUCT_NAME "44beats studio"
@@ -33,7 +36,7 @@ target_link_libraries(Studio
         juce::juce_recommended_warning_flags)
 
 juce_add_console_app(Tests)
-target_sources(Tests PRIVATE tests/TestMain.cpp ${ENGINE_SOURCES})
+target_sources(Tests PRIVATE ${TEST_SOURCES} ${ENGINE_SOURCES})
 target_include_directories(Tests PRIVATE src)
 target_compile_definitions(Tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 target_link_libraries(Tests
