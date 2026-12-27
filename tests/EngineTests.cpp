@@ -65,6 +65,65 @@ namespace
         return sample;
     }
 
+    // Climbs steadily, so the output tells where in the sample the voice is.
+    std::shared_ptr<const Sample> makeRamp (int numSamples)
+    {
+        auto sample = std::make_shared<Sample>();
+        sample->sampleRate = 48000;
+        sample->audio.setSize (1, numSamples);
+
+        for (int i = 0; i < numSamples; ++i)
+            sample->audio.setSample (0, i, (float) i / (float) numSamples);
+
+        return sample;
+    }
+
+    std::shared_ptr<const Sample> makeSine (double frequency, int numSamples, float value)
+    {
+        auto sample = std::make_shared<Sample>();
+        sample->sampleRate = 48000;
+        sample->audio.setSize (1, numSamples);
+
+        for (int i = 0; i < numSamples; ++i)
+            sample->audio.setSample (0, i, value * juce::jmin (1.0f, (float) i / 960.0f)
+                                            * (float) std::sin (juce::MathConstants<double>::twoPi * frequency * i / 48000.0));
+
+        return sample;
+    }
+
+    int zeroCrossings (const juce::AudioBuffer<float>& buffer, int from, int to)
+    {
+        int count = 0;
+
+        for (int i = from + 1; i < to; ++i)
+            if ((buffer.getSample (0, i - 1) < 0.0f) != (buffer.getSample (0, i) < 0.0f))
+                ++count;
+
+        return count;
+    }
+
+    // A channel at full volume, 120 BPM (6000 samples a step), one long block.
+    struct Bench
+    {
+        Bench (std::shared_ptr<const Sample> sample)
+        {
+            engine.prepare (48000, 96000);
+            engine.setBpm (120);
+            engine.setVolume (0, 1.0f);
+            engine.setSample (0, std::move (sample));
+        }
+
+        juce::AudioBuffer<float> play (int numSamples)
+        {
+            engine.setPlaying (true);
+            juce::AudioBuffer<float> out (2, numSamples);
+            engine.process (out);
+            return out;
+        }
+
+        Engine engine;
+    };
+
     constexpr float half = Engine::headroom;     // what a full-volume channel is scaled by
 
     // Channel 0 at full volume with a hit on every beat.
@@ -207,7 +266,7 @@ struct EngineTests : juce::UnitTest
             Engine e;
             e.setStep (0, 0, 16, true);
             e.setStep (4, 0, 0, true);
-            e.setStep (0, 5, 0, true);
+            e.setStep (0, Engine::maxChannels, 0, true);
             e.setStep (-1, -1, -1, true);
             expect (! e.getStep (0, 0, 16));
             expect (! e.getStep (4, 0, 0));
@@ -359,7 +418,7 @@ struct EngineTests : juce::UnitTest
             e.prepare (48000, 512);
             e.preview (makeSwell (5 * 48000, 0.2f));
 
-            for (int channel = 0; channel < Engine::numChannels; ++channel)
+            for (int channel = 0; channel < Engine::maxChannels; ++channel)
                 expect (! e.hasSample (channel));
 
             expect (! e.patternIsAudible());
@@ -386,6 +445,147 @@ struct EngineTests : juce::UnitTest
             e.stopPreview();
             render (e, 512);
             expectWithinAbsoluteError (render (e, 512).getMagnitude (0, 512), 0.1f * half, 0.005f);
+        }
+
+        beginTest ("a note an octave up plays twice as fast, an octave down half as fast");
+        {
+            Bench up (makeRamp (48000)), down (makeRamp (48000));
+            up.engine.setNote (0, 0, 0, 12, {});
+            down.engine.setNote (0, 0, 0, -12, {});
+
+            expectWithinAbsoluteError (up.play (4000).getSample (0, 1000), 2000.0f / 48000.0f * half, 0.0001f);
+            expectWithinAbsoluteError (down.play (4000).getSample (0, 1000), 500.0f / 48000.0f * half, 0.0001f);
+        }
+
+        beginTest ("a note with a length stops there, one without rings on");
+        {
+            const auto sample = makeSwell (5 * 48000, 0.2f);
+            Bench ring (sample), one (sample), three (sample);
+            ring.engine.setNote (0, 0, 0, 0, {});
+            one.engine.setNote (0, 0, 0, 0, { 1 });
+            three.engine.setNote (0, 0, 0, 0, { 3 });
+
+            expect (ring.play (30000).getMagnitude (24000, 6000) > 0.05f);
+
+            const auto a = one.play (30000);
+            expect (a.getMagnitude (3000, 2900) > 0.05f);
+            expectEquals (a.getMagnitude (6300, 23700), 0.0f);
+
+            const auto b = three.play (30000);
+            expect (b.getMagnitude (15000, 2900) > 0.05f);
+            expectEquals (b.getMagnitude (18300, 11700), 0.0f);
+        }
+
+        beginTest ("rolls hit two, three or four times a step, for as long as the note");
+        {
+            const auto hits = [this] (NoteType type, int length)
+            {
+                Bench bench (makeSample (48000, 1, 0.8f, true));
+                bench.engine.setNote (0, 0, 0, 0, { length, type });
+                return countLouderThan (bench.play (24000), 0.01f);
+            };
+
+            expectEquals (hits (NoteType::roll2, 0), 2);
+            expectEquals (hits (NoteType::roll3, 0), 3);
+            expectEquals (hits (NoteType::roll4, 0), 4);
+            expectEquals (hits (NoteType::roll2, 3), 6);
+
+            Bench bench (makeSample (48000, 1, 0.8f, true));
+            bench.engine.setNote (0, 0, 2, 0, { 1, NoteType::roll3 });
+            const auto out = bench.play (24000);
+            expect (out.getSample (0, 12000) > 0.3f && out.getSample (0, 14000) > 0.3f && out.getSample (0, 16000) > 0.3f);
+        }
+
+        beginTest ("a slide bends the ringing sound to the new pitch, without a new hit");
+        {
+            Bench bench (makeSine (200.0, 4 * 48000, 0.5f));
+            bench.engine.setNote (0, 0, 0, 0, {});
+            bench.engine.setNote (0, 0, 4, 12, { 4, NoteType::slide });      // steps 4..7: 24000..48000
+
+            const auto out = bench.play (72000);
+            expectWithinAbsoluteError (zeroCrossings (out, 6000, 18000), 100, 2);    // 200 Hz
+            expectWithinAbsoluteError (zeroCrossings (out, 30000, 42000), 141, 12);  // on the way
+            expectWithinAbsoluteError (zeroCrossings (out, 54000, 66000), 200, 3);   // 400 Hz
+            expect (out.getMagnitude (0, 72000) < 0.26f);                            // one voice, not two
+
+            float last = 0.0f;
+            expectLessThan (biggestStep (out, last), 0.02f);
+        }
+
+        beginTest ("a slide with nothing sounding plays as a note, and a slide keeps a short note going");
+        {
+            Bench alone (makeSample (48000, 1, 0.8f, true));
+            alone.engine.setNote (0, 0, 0, 0, { 0, NoteType::slide });
+            expectEquals (countLouderThan (alone.play (24000), 0.01f), 1);
+
+            Bench kept (makeSwell (5 * 48000, 0.2f));
+            kept.engine.setNote (0, 0, 0, 0, { 2 });
+            kept.engine.setNote (0, 0, 1, 5, { 3, NoteType::slide });
+            const auto out = kept.play (30000);
+            expect (out.getMagnitude (18000, 5000) > 0.05f);
+            expectEquals (out.getMagnitude (24300, 5700), 0.0f);
+        }
+
+        beginTest ("notes starting together on a self-cutting channel all sound");
+        {
+            Bench bench (makeSwell (5 * 48000, 0.2f));
+            bench.engine.setCutsItself (0, true);
+            bench.engine.setNote (0, 0, 0, 0, {});
+            bench.engine.setNote (0, 0, 0, 7, {});
+            expectWithinAbsoluteError (bench.play (6000).getMagnitude (3000, 3000), 2.0f * 0.2f * half, 0.01f);
+        }
+
+        beginTest ("a long note ends by itself after the pattern is changed");
+        {
+            Bench bench (makeSwell (10 * 48000, 0.2f));
+            bench.engine.setNote (0, 0, 0, 0, { 16 });
+            bench.play (6000);
+            bench.engine.setPattern (1);
+            expect (render (bench.engine, 89000).getMagnitude (80000, 9000) > 0.05f);
+            render (bench.engine, 2000);
+            expectEquals (render (bench.engine, 6000).getMagnitude (0, 6000), 0.0f);
+        }
+
+        beginTest ("notes are kept as written, clipped to the pattern, and steps still work");
+        {
+            Engine e;
+            e.setNote (0, 2, 14, -5, { 16, NoteType::roll3 });
+            expect (e.getNote (0, 2, 14, -5).has_value());
+            expectEquals (e.getNote (0, 2, 14, -5)->length, 2);
+            expect (e.getNote (0, 2, 14, -5)->type == NoteType::roll3);
+            expect (e.getStep (0, 2, 14));
+
+            e.setStep (0, 2, 14, true);                       // already has a note
+            expect (! e.getNote (0, 2, 14, 0).has_value());
+            e.setStep (0, 2, 14, false);
+            expect (! e.getNote (0, 2, 14, -5).has_value());
+
+            e.setStep (0, 2, 3, true);
+            expectEquals (e.getNote (0, 2, 3, 0)->length, 0);
+            e.removeNote (0, 2, 3, 0);
+            expect (! e.getStep (0, 2, 3));
+
+            e.setNote (0, 2, 0, 13, {});                      // outside the keyboard
+            expect (! e.getStep (0, 2, 0));
+        }
+
+        beginTest ("clearing a channel takes away its notes and its sound");
+        {
+            Engine e;
+            e.setSample (7, makeSample (48000, 1, 0.8f, true));
+            e.setStep (0, 7, 0, true);
+            e.setNote (3, 7, 5, 4, { 2 });
+            e.setMuted (7, true);
+            e.clearChannel (7);
+            expect (! e.hasSample (7) && ! e.isMuted (7));
+            expect (! e.getStep (0, 7, 0) && ! e.getStep (3, 7, 5));
+        }
+
+        beginTest ("a key of the piano roll auditions its own pitch");
+        {
+            Bench bench (makeRamp (48000));
+            bench.engine.audition (0, 12);
+            expectWithinAbsoluteError (render (bench.engine, 4000).getSample (0, 1000), 2000.0f / 48000.0f * half, 0.0001f);
         }
 
         beginTest ("the playing step is reported, and -1 when stopped");

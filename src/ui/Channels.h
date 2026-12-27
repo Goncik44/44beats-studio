@@ -13,7 +13,7 @@ struct ChannelInfo
 
 inline const ChannelInfo& channelInfo (int channel)
 {
-    static const ChannelInfo all[Engine::numChannels] = {
+    static const ChannelInfo all[Engine::defaultChannels] = {
         { "Kick",    juce::Colour (0xffff8f5e), 80, false },
         { "Clap",    juce::Colour (0xfff072a8), 70, false },
         { "Hi-hat",  juce::Colour (0xfff5c95a), 50, false },
@@ -21,7 +21,7 @@ inline const ChannelInfo& channelInfo (int channel)
         { "Melodia", juce::Colour (0xffa98cf0), 55, false },
     };
 
-    return all[juce::jlimit (0, Engine::numChannels - 1, channel)];
+    return all[juce::jlimit (0, Engine::defaultChannels - 1, channel)];
 }
 
 inline juce::Colour patternColour (int pattern)

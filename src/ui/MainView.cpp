@@ -116,7 +116,7 @@ MainView::MainView() : browserModel (browserSettings())
 
     const auto kit = defaultKit (packs);
 
-    for (int c = 0; c < Engine::numChannels; ++c)
+    for (int c = 0; c < Engine::defaultChannels; ++c)
     {
         engine.setVolume (c, (float) channelInfo (c).volume / 100.0f);
         engine.setCutsItself (c, channelInfo (c).cutsItself);
@@ -347,7 +347,7 @@ void MainView::togglePlay()
     {
         bool anySound = false;
 
-        for (int c = 0; c < Engine::numChannels; ++c)
+        for (int c = 0; c < Engine::defaultChannels; ++c)
             anySound = anySound || engine.hasSample (c);
 
         if (! anySound)

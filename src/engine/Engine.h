@@ -2,18 +2,31 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <array>
 #include <atomic>
+#include <optional>
+#include <vector>
 #include "ChannelPlayer.h"
 #include "Clock.h"
 #include "SampleLoader.h"
 
-/** The channel rack as sound: five channels, four patterns of sixteen steps.
+enum class NoteType { normal, slide, roll2, roll3, roll4 };
+
+/** One note of the piano roll; where it starts and how high it is say where it lives. */
+struct Note
+{
+    int length = 0;                                    // steps; 0 = the whole sound plays
+    NoteType type = NoteType::normal;
+};
+
+/** The channel rack as sound: up to sixteen channels, four patterns of sixteen steps.
     process() runs on the audio thread and never allocates, frees, waits or
     touches the disk; everything else is for the window thread. The patterns and
     channel settings live here, so the window always shows what is playing. */
 class Engine
 {
 public:
-    static constexpr int numChannels = 5;
+    static constexpr int maxChannels = 16;
+    static constexpr int defaultChannels = 5;
+    static constexpr int minPitch = -12, maxPitch = 12;   // semitones from the sound's own pitch
     static constexpr int numPatterns = 4;
     static constexpr int numSteps = 16;
     static constexpr float headroom = 0.5f;            // room for channels adding up, until the mixer
@@ -24,8 +37,12 @@ public:
     void setSample (int channel, std::shared_ptr<const Sample> sample);
     bool hasSample (int channel) const;
 
-    void setStep (int pattern, int channel, int step, bool on) noexcept;
+    void setStep (int pattern, int channel, int step, bool on) noexcept;   // rack view of the notes
     bool getStep (int pattern, int channel, int step) const noexcept;
+    void setNote (int pattern, int channel, int step, int pitch, Note) noexcept;
+    void removeNote (int pattern, int channel, int step, int pitch) noexcept;
+    std::optional<Note> getNote (int pattern, int channel, int step, int pitch) const noexcept;
+    void clearChannel (int channel);                   // notes, sound and settings
     void setPattern (int newPattern) noexcept;
     int getPattern() const noexcept                    { return pattern; }
     bool patternIsAudible() const;                     // a step on a channel that has a sound
@@ -36,7 +53,7 @@ public:
     bool isMuted (int channel) const noexcept;
     void setCutsItself (int channel, bool cuts) noexcept;
 
-    void audition (int channel) noexcept;              // one preview at a time, even when stopped
+    void audition (int channel, int pitch = 0) noexcept;   // one preview at a time, even when stopped
 
     void preview (std::shared_ptr<const Sample> sample);   // plays a sound that is on no channel
     void stopPreview()                                 // also ends a sound tried on a channel
@@ -65,11 +82,34 @@ private:
         float gain = 0.0f;                             // audio thread: level used last block
     };
 
-    static bool isChannel (int channel) noexcept       { return channel >= 0 && channel < numChannels; }
+    static bool isChannel (int channel) noexcept       { return channel >= 0 && channel < maxChannels; }
     static bool isStep (int pattern, int channel, int step) noexcept
     {
         return pattern >= 0 && pattern < numPatterns && isChannel (channel) && step >= 0 && step < numSteps;
     }
+
+    static constexpr int numPitches = maxPitch - minPitch + 1;
+
+    /** One note packed into a number, 0 for none, so the audio thread can read it at any time. */
+    using Cell = std::atomic<unsigned>;
+
+    static size_t cellIndex (int pattern, int channel, int step, int pitch) noexcept
+    {
+        return (size_t) (((pattern * maxChannels + channel) * numSteps + step) * numPitches + pitch - minPitch);
+    }
+
+    static std::optional<Note> unpack (unsigned cell) noexcept
+    {
+        if (cell == 0)
+            return {};
+
+        return Note { (int) (cell & 0xff), (NoteType) ((cell >> 8) & 0x7) };
+    }
+
+    bool hasNotes (int pattern, int channel) const noexcept;
+    void playTick (int tick) noexcept;                 // audio thread
+    void renderChannels (juce::AudioBuffer<float>& out, int from, int to,
+                         const float* gainAtStart, const float* gainAtEnd) noexcept;
 
     static float targetGain (const Channel& channel) noexcept
     {
@@ -78,17 +118,18 @@ private:
 
     void publish (Channel&);                           // hands the source, at device rate, to the audio thread
     void takeNewSamples (juce::AudioBuffer<float>& out) noexcept;
-    static constexpr int previewSlot = numChannels;
+    static constexpr int previewSlot = maxChannels;
 
     juce::CriticalSection controlLock;                 // window thread
     double deviceRate = 0.0;
 
     juce::SpinLock swapLock;                           // the audio thread only tries it, and only swaps
 
-    std::array<Channel, numChannels + 1> channels;     // the last one plays browser previews
-    std::array<std::array<std::atomic<unsigned>, numChannels>, numPatterns> steps {};   // one bit per step
+    std::array<Channel, maxChannels + 1> channels;     // the last one plays browser previews
+    std::vector<Cell> notes = std::vector<Cell> ((size_t) numPatterns * maxChannels * numSteps * numPitches);
     std::atomic<int> pattern { 0 };
     std::atomic<unsigned> auditions { 0 };             // one bit per channel
+    std::array<std::atomic<int>, maxChannels> auditionPitch {};
     std::atomic<bool> silencePreviews { false };
 
     Clock clock;                                       // audio thread

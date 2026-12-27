@@ -13,7 +13,7 @@ class RackView : public juce::Component,
 {
 public:
     static constexpr int rowHeight = 36;
-    static constexpr int preferredHeight = Engine::numChannels * rowHeight;
+    static constexpr int preferredHeight = Engine::defaultChannels * rowHeight;
 
     explicit RackView (Engine&);
     ~RackView() override;
@@ -54,7 +54,7 @@ private:
     void choose (int channel);
 
     Engine& engine;
-    std::array<Row, Engine::numChannels> rows;
+    std::array<Row, Engine::defaultChannels> rows;
     int selected = 0;
     int shownStep = -1, shownPattern = 0;
     int dropRow = -1;                                        // where a dragged sound would land

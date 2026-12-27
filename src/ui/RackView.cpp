@@ -60,7 +60,7 @@ private:
 //==============================================================================
 RackView::RackView (Engine& e) : engine (e)
 {
-    for (int c = 0; c < Engine::numChannels; ++c)
+    for (int c = 0; c < Engine::defaultChannels; ++c)
     {
         auto& row = rows[(size_t) c];
 
@@ -108,7 +108,7 @@ void RackView::paintAt (juce::Point<int> point, bool erase)
 {
     const int pattern = engine.getPattern();
 
-    for (int c = 0; c < Engine::numChannels; ++c)
+    for (int c = 0; c < Engine::defaultChannels; ++c)
         for (int s = 0; s < Engine::numSteps; ++s)
         {
             if (! cellBounds (c, s).contains (point))
@@ -180,7 +180,7 @@ void RackView::choose (int channel)
 
 void RackView::syncControls()
 {
-    for (int c = 0; c < Engine::numChannels; ++c)
+    for (int c = 0; c < Engine::defaultChannels; ++c)
         rows[(size_t) c].volume->setValue (juce::roundToInt (engine.getVolume (c) * 100.0f), juce::dontSendNotification);
 
     repaint();
@@ -229,7 +229,7 @@ void RackView::itemDropped (const SourceDetails& details)
     dropRow = -1;
     repaint();
 
-    if (channel < 0 || channel >= Engine::numChannels || ! isInterestedInDragSource (details))
+    if (channel < 0 || channel >= Engine::defaultChannels || ! isInterestedInDragSource (details))
         return;
 
     selected = channel;
@@ -243,7 +243,7 @@ void RackView::paint (juce::Graphics& g)
     const int pattern = engine.getPattern();
     const int playing = engine.getPlayingStep();
 
-    for (int c = 0; c < Engine::numChannels; ++c)
+    for (int c = 0; c < Engine::defaultChannels; ++c)
         for (int s = 0; s < Engine::numSteps; ++s)
         {
             const auto cell = cellBounds (c, s).toFloat();
@@ -259,7 +259,7 @@ void RackView::paint (juce::Graphics& g)
             }
         }
 
-    if (dropRow >= 0 && dropRow < Engine::numChannels)
+    if (dropRow >= 0 && dropRow < Engine::defaultChannels)
     {
         g.setColour (channelInfo (dropRow).colour);
         g.drawRoundedRectangle (juce::Rectangle<int> (0, dropRow * rowHeight, getWidth(), rowHeight)
@@ -269,7 +269,7 @@ void RackView::paint (juce::Graphics& g)
 
 void RackView::resized()
 {
-    for (int c = 0; c < Engine::numChannels; ++c)
+    for (int c = 0; c < Engine::defaultChannels; ++c)
     {
         auto area = juce::Rectangle<int> (0, c * rowHeight, gridLeft, rowHeight).reduced (0, (rowHeight - cellHeight) / 2);
         auto& row = rows[(size_t) c];

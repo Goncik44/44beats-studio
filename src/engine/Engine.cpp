@@ -98,18 +98,73 @@ void Engine::setStep (int patternIndex, int channel, int step, bool on) noexcept
     if (! isStep (patternIndex, channel, step))
         return;
 
-    auto& row = steps[(size_t) patternIndex][(size_t) channel];
-
     if (on)
-        row.fetch_or (1u << step);
-    else
-        row.fetch_and (~(1u << step));
+    {
+        if (! getStep (patternIndex, channel, step))
+            setNote (patternIndex, channel, step, 0, {});
+
+        return;
+    }
+
+    for (int pitch = minPitch; pitch <= maxPitch; ++pitch)
+        removeNote (patternIndex, channel, step, pitch);
 }
 
 bool Engine::getStep (int patternIndex, int channel, int step) const noexcept
 {
-    return isStep (patternIndex, channel, step)
-        && (steps[(size_t) patternIndex][(size_t) channel].load() & (1u << step)) != 0;
+    if (isStep (patternIndex, channel, step))
+        for (int pitch = minPitch; pitch <= maxPitch; ++pitch)
+            if (notes[cellIndex (patternIndex, channel, step, pitch)].load() != 0)
+                return true;
+
+    return false;
+}
+
+void Engine::setNote (int patternIndex, int channel, int step, int pitch, Note note) noexcept
+{
+    if (! isStep (patternIndex, channel, step) || pitch < minPitch || pitch > maxPitch)
+        return;
+
+    const auto length = (unsigned) juce::jlimit (0, numSteps - step, note.length);
+    notes[cellIndex (patternIndex, channel, step, pitch)] = 0x8000u | ((unsigned) note.type << 8) | length;
+}
+
+void Engine::removeNote (int patternIndex, int channel, int step, int pitch) noexcept
+{
+    if (isStep (patternIndex, channel, step) && pitch >= minPitch && pitch <= maxPitch)
+        notes[cellIndex (patternIndex, channel, step, pitch)] = 0;
+}
+
+std::optional<Note> Engine::getNote (int patternIndex, int channel, int step, int pitch) const noexcept
+{
+    if (! isStep (patternIndex, channel, step) || pitch < minPitch || pitch > maxPitch)
+        return {};
+
+    return unpack (notes[cellIndex (patternIndex, channel, step, pitch)].load());
+}
+
+bool Engine::hasNotes (int patternIndex, int channel) const noexcept
+{
+    for (int step = 0; step < numSteps; ++step)
+        if (getStep (patternIndex, channel, step))
+            return true;
+
+    return false;
+}
+
+void Engine::clearChannel (int channel)
+{
+    if (! isChannel (channel))
+        return;
+
+    for (int p = 0; p < numPatterns; ++p)
+        for (int step = 0; step < numSteps; ++step)
+            setStep (p, channel, step, false);
+
+    setSample (channel, nullptr);
+    setVolume (channel, 0.8f);
+    setMuted (channel, false);
+    setCutsItself (channel, false);
 }
 
 void Engine::setPattern (int newPattern) noexcept
@@ -120,8 +175,8 @@ void Engine::setPattern (int newPattern) noexcept
 
 bool Engine::patternIsAudible() const
 {
-    for (int c = 0; c < numChannels; ++c)
-        if (steps[(size_t) pattern.load()][(size_t) c].load() != 0 && hasSample (c))
+    for (int c = 0; c < maxChannels; ++c)
+        if (hasSample (c) && hasNotes (pattern.load(), c))
             return true;
 
     return false;
@@ -155,10 +210,13 @@ void Engine::setCutsItself (int channel, bool cuts) noexcept
         channels[(size_t) channel].cutsItself = cuts;
 }
 
-void Engine::audition (int channel) noexcept
+void Engine::audition (int channel, int pitch) noexcept
 {
-    if (isChannel (channel))
-        auditions.fetch_or (1u << channel);
+    if (! isChannel (channel))
+        return;
+
+    auditionPitch[(size_t) channel] = juce::jlimit (minPitch, maxPitch, pitch);
+    auditions.fetch_or (1u << channel);
 }
 
 void Engine::takeNewSamples (juce::AudioBuffer<float>& out) noexcept
@@ -171,7 +229,7 @@ void Engine::takeNewSamples (juce::AudioBuffer<float>& out) noexcept
         if (! channel.hasPending)
             continue;
 
-        channel.player.render (out, channel.gain, channel.gain, true);   // the old sound fades out
+        channel.player.render (out, 0, out.getNumSamples(), channel.gain, 0.0f);   // the old sound fades out
         channel.player.stopAll();
         channel.player.sample.swap (channel.pending);                    // freed later, on the window thread
         channel.hasPending = false;
@@ -182,11 +240,101 @@ void Engine::takeNewSamples (juce::AudioBuffer<float>& out) noexcept
                 other.player.fadePreviews();
 
             channel.gain = targetGain (channel);
-            channel.player.start (0, false, true);
+            channel.player.start (0.0, 0, true);
         }
     }
 
     swapLock.exit();
+}
+
+void Engine::playTick (int tick) noexcept
+{
+    const int step = tick / Clock::ticksPerStep;
+    const bool onTheStep = tick % Clock::ticksPerStep == 0;
+    const int patternIndex = pattern.load();
+
+    if (onTheStep)
+        playingStep = step;
+
+    for (int c = 0; c < maxChannels; ++c)
+    {
+        auto& channel = channels[(size_t) c];
+        auto& player = channel.player;
+        player.tick();                                     // notes with a length run out
+
+        if (player.sample == nullptr)
+            continue;
+
+        bool cut = false;                                  // notes starting together do not cut each other
+
+        const auto hit = [&] (int pitch, int gate)
+        {
+            if (channel.cutsItself && ! cut)
+                player.cut();
+
+            cut = true;
+            player.start (pitch, gate);
+        };
+
+        // Notes starting here, and rolls still running since an earlier step.
+        for (int from = 0; from <= step; ++from)
+            for (int pitch = minPitch; pitch <= maxPitch; ++pitch)
+            {
+                const auto note = unpack (notes[cellIndex (patternIndex, c, from, pitch)].load (std::memory_order_relaxed));
+
+                if (! note.has_value())
+                    continue;
+
+                if (note->type == NoteType::normal)
+                {
+                    if (from == step && onTheStep)
+                        hit (pitch, note->length * Clock::ticksPerStep);
+                }
+                else if (note->type != NoteType::slide)
+                {
+                    const int hitsPerStep = (int) note->type - (int) NoteType::roll2 + 2;
+                    const int every = Clock::ticksPerStep / hitsPerStep;
+                    const int end = (from + juce::jmax (1, note->length)) * Clock::ticksPerStep;
+
+                    if (tick < end && (tick - from * Clock::ticksPerStep) % every == 0)
+                        hit (pitch, note->length == 0 ? 0 : end - tick);
+                }
+            }
+
+        if (! onTheStep)
+            continue;
+
+        // Slides come last, so one placed with a note bends that note.
+        for (int pitch = minPitch; pitch <= maxPitch; ++pitch)
+        {
+            const auto note = unpack (notes[cellIndex (patternIndex, c, step, pitch)].load (std::memory_order_relaxed));
+
+            if (! note.has_value() || note->type != NoteType::slide)
+                continue;
+
+            const int ticks = juce::jmax (1, note->length) * Clock::ticksPerStep;
+
+            if (! player.slide (pitch, ticks, juce::roundToInt (ticks * clock.samplesPerTick())))
+                hit (pitch, note->length * Clock::ticksPerStep);
+        }
+    }
+}
+
+void Engine::renderChannels (juce::AudioBuffer<float>& out, int from, int to,
+                             const float* gainAtStart, const float* gainAtEnd) noexcept
+{
+    const auto length = (float) juce::jmax (1, out.getNumSamples());
+
+    for (size_t c = 0; c < channels.size(); ++c)
+    {
+        // The volume moves smoothly across the whole block, however it is cut up.
+        const auto at = [&] (int sample)
+        {
+            return gainAtStart[c] + (gainAtEnd[c] - gainAtStart[c]) * ((float) sample / length);
+        };
+
+        channels[c].player.render (out, from, to - from, at (from), at (to));
+    }
 }
 
 void Engine::process (juce::AudioBuffer<float>& out) noexcept
@@ -206,7 +354,7 @@ void Engine::process (juce::AudioBuffer<float>& out) noexcept
         {
             for (auto& channel : channels)
             {
-                channel.player.render (out, channel.gain, channel.gain, true);
+                channel.player.render (out, 0, out.getNumSamples(), channel.gain, 0.0f);   // down to silence
                 channel.player.stopAll();
             }
         }
@@ -224,9 +372,24 @@ void Engine::process (juce::AudioBuffer<float>& out) noexcept
         for (auto& channel : channels)
             channel.player.fadePreviews();
 
-    for (size_t c = 0; c < channels.size(); ++c)
+    for (size_t c = 0; c < (size_t) maxChannels; ++c)
         if ((requested & (1u << c)) != 0)
-            channels[c].player.start (0, channels[c].cutsItself, true);
+        {
+            if (channels[c].cutsItself)
+                channels[c].player.cut();
+
+            channels[c].player.start (auditionPitch[c].load(), 0, true);
+        }
+
+    float gainAtStart[maxChannels + 1], gainAtEnd[maxChannels + 1];
+
+    for (size_t c = 0; c < channels.size(); ++c)
+    {
+        gainAtStart[c] = channels[c].gain;
+        gainAtEnd[c] = targetGain (channels[c]);
+    }
+
+    int done = 0;
 
     if (nowPlaying)
     {
@@ -235,27 +398,21 @@ void Engine::process (juce::AudioBuffer<float>& out) noexcept
 
         clock.setBpm (bpm.load());
 
-        Hit hits[64];
-        const int count = clock.advance (out.getNumSamples(), hits, 64);
-        const auto& rows = steps[(size_t) pattern.load()];
+        Hit hits[512];
+        const int count = clock.advance (out.getNumSamples(), hits, 512);
 
         for (int i = 0; i < count; ++i)
         {
-            playingStep = hits[i].step;
-
-            for (size_t c = 0; c < rows.size(); ++c)
-                if ((rows[c].load() & (1u << hits[i].step)) != 0)
-                    channels[c].player.start (hits[i].offset, channels[c].cutsItself);
+            renderChannels (out, done, hits[i].offset, gainAtStart, gainAtEnd);
+            done = hits[i].offset;
+            playTick (hits[i].tick);
         }
     }
 
+    renderChannels (out, done, out.getNumSamples(), gainAtStart, gainAtEnd);
+
     for (size_t c = 0; c < channels.size(); ++c)
-    {
-        auto& channel = channels[c];
-        const float target = targetGain (channel);
-        channel.player.render (out, channel.gain, target, false);
-        channel.gain = target;
-    }
+        channels[c].gain = gainAtEnd[c];
 
     wasPlaying = nowPlaying;
 }

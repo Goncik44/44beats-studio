@@ -79,9 +79,9 @@ private:
     BrowserView browser { browserModel };
     BackgroundLoader loader;
     LibraryScan scan;
-    std::array<bool, Engine::numChannels> playWhenReady {};
+    std::array<bool, Engine::defaultChannels> playWhenReady {};
     bool packsOpened = false;
-    std::array<juce::String, Engine::numChannels> soundNames;
+    std::array<juce::String, Engine::defaultChannels> soundNames;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::File lastFolder;
     bool silentHint = false;                               // "nothing to hear" is on screen

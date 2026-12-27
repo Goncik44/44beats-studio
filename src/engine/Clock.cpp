@@ -9,14 +9,14 @@ void Clock::setBpm (double newBpm) noexcept
 
 void Clock::reset() noexcept
 {
-    stepsUntilNext = 0.0;
-    nextStep = 0;
+    ticksUntilNext = 0.0;
+    nextTick = 0;
 }
 
 int Clock::advance (int numSamples, Hit* out, int maxHits) noexcept
 {
-    const double samplesPerStep = sampleRate * 60.0 / bpm / 4.0;
-    double position = stepsUntilNext * samplesPerStep;
+    const double tick = samplesPerTick();
+    double position = ticksUntilNext * tick;
     int count = 0;
 
     for (;;)
@@ -28,12 +28,12 @@ int Clock::advance (int numSamples, Hit* out, int maxHits) noexcept
             break;
 
         if (count < maxHits)
-            out[count++] = { offset, nextStep };
+            out[count++] = { offset, nextTick };
 
-        nextStep = (nextStep + 1) % 16;
-        position += samplesPerStep;
+        nextTick = (nextTick + 1) % ticksPerBar;
+        position += tick;
     }
 
-    stepsUntilNext = (position - numSamples) / samplesPerStep;
+    ticksUntilNext = (position - numSamples) / tick;
     return count;
 }

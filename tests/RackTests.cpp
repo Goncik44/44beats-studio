@@ -10,7 +10,7 @@ namespace
         int count = 0;
 
         for (int p = 0; p < Engine::numPatterns; ++p)
-            for (int c = 0; c < Engine::numChannels; ++c)
+            for (int c = 0; c < Engine::defaultChannels; ++c)
                 for (int s = 0; s < Engine::numSteps; ++s)
                     count += engine.getStep (p, c, s) ? 1 : 0;
 
@@ -78,7 +78,7 @@ struct RackTests : juce::UnitTest
             rack.setSize (672, RackView::preferredHeight);   // beside the browser at 960 wide
             juce::RectangleList<int> used;
 
-            for (int c = 0; c < Engine::numChannels; ++c)
+            for (int c = 0; c < Engine::defaultChannels; ++c)
                 for (int s = 0; s < Engine::numSteps; ++s)
                 {
                     const auto cell = rack.cellBounds (c, s);

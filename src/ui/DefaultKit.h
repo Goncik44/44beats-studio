@@ -5,4 +5,4 @@
 
 /** The sounds the rack starts with, taken from the drum packs folder.
     A channel with nothing to start with gets an empty File. */
-std::array<juce::File, Engine::numChannels> defaultKit (const juce::File& drumkits);
+std::array<juce::File, Engine::defaultChannels> defaultKit (const juce::File& drumkits);
