@@ -398,22 +398,29 @@ void PianoRollView::resized()
     auto area = getLocalBounds().reduced (12, 0);
     auto header = area.removeFromTop (headerHeight).reduced (0, 5);
 
-    close.setBounds (header.removeFromRight (80));
-    title.setBounds (header.removeFromLeft (190));
+    close.setBounds (header.removeFromRight (76));
+    title.setBounds (header.removeFromLeft (header.getWidth() > 700 ? 190 : 130));
+
+    const int toolWidth = juce::jlimit (1, 88, (header.getWidth() - 5 * 4) / 5);
 
     for (auto& button : tools)
     {
-        button.setBounds (header.removeFromLeft (juce::jmin (84, header.getWidth() / 5)));
+        button.setBounds (header.removeFromLeft (toolWidth));
         header.removeFromLeft (4);
     }
 
     area.removeFromBottom (8);
+
+    // The key in the middle of the view stays there when the window changes size.
+    const int middle = centre ? notes.cellBounds (0, 0).getCentreY()
+                              : viewport.getViewPositionY() + viewport.getViewHeight() / 2;
+
     viewport.setBounds (area);
     notes.setSize (juce::jmax (1, area.getWidth() - viewport.getScrollBarThickness()), PianoGrid::preferredHeight);
 
-    if (centre && area.getHeight() > 0 && area.getWidth() > 0)
+    if (area.getHeight() > 0 && area.getWidth() > 0)
     {
-        viewport.setViewPosition (0, notes.cellBounds (0, 0).getCentreY() - area.getHeight() / 2);
+        viewport.setViewPosition (0, middle - area.getHeight() / 2);
         centre = false;
     }
 }

@@ -34,6 +34,7 @@ public:
     std::function<void (int index)> onSilentChannel;         // a step was put where there is no sound
     std::function<void()> onAddChannel;
     std::function<void (int index)> onRemoveChannel;
+    std::function<void()> onEdit;                            // steps were put or removed
 
     bool isInterestedInDragSource (const SourceDetails&) override;
     void itemDragMove (const SourceDetails&) override;

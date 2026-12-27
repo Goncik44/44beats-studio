@@ -163,6 +163,30 @@ struct PianoRollTests : juce::UnitTest
             expect (picture.getPixelAt (outside.x, outside.y) != juce::Colours::skyblue);
         }
 
+        beginTest ("in a narrow window the tools stay readable and C5 stays in sight");
+        {
+            PianoRollView view (engine);
+            view.setSize (900, 460);
+            view.show (slot, "808", juce::Colours::skyblue);
+            view.setSize (696, 240);                            // the smallest window
+
+            juce::Array<int> widths;
+
+            for (auto* child : view.getChildren())
+                if (auto* button = dynamic_cast<juce::TextButton*> (child))
+                    if (button->getButtonText() != "Zamknij")
+                        widths.add (button->getWidth());
+
+            expectEquals (widths.size(), 5);
+
+            for (const int width : widths)
+                expect (width == widths[0] && width >= 72);
+
+            const int middle = view.grid().getY() + view.grid().cellBounds (0, 0).getCentreY();
+            const int shown = view.grid().getParentComponent()->getHeight();
+            expect (std::abs (middle - shown / 2) <= PianoGrid::rowHeight);
+        }
+
         beginTest ("the panel picks tools and can be closed");
         {
             PianoRollView view (engine);

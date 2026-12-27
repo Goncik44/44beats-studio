@@ -12,6 +12,7 @@ namespace
     constexpr int headerHeight = 40;
     constexpr int browserWidth = 228;
     constexpr int previewTarget = -1;
+    constexpr int minRollHeight = 240;
 
     juce::File drumPacks()
     {
@@ -32,13 +33,6 @@ namespace
         window.removeFromTop (barHeight);
         window.removeFromBottom (statusHeight);
         return window.reduced (margin);
-    }
-
-    juce::Rectangle<int> rackPanel (juce::Rectangle<int> window)
-    {
-        auto area = belowBar (window);
-        area.removeFromLeft (browserWidth + margin);
-        return area.removeFromTop (headerHeight + (Engine::defaultChannels * RackView::rowHeight) + margin);
     }
 }
 
@@ -76,7 +70,20 @@ MainView::MainView() : browserModel (browserSettings())
     soundName.setColour (juce::Label::textColourId, colours::muted);
     message.setColour (juce::Label::textColourId, colours::muted);
 
-    rack.onChannelChosen = [this] (int) { grabKeyboardFocus(); showChannel(); };
+    rack.onChannelChosen = [this] (int) { grabKeyboardFocus(); showChannel(); openRoll(); };
+    rack.onEdit = [this] { pianoRoll.grid().repaint(); };
+    pianoRoll.onEdit = [this] { rack.repaint(); };
+    pianoRoll.onClose = [this] { grabKeyboardFocus(); closeRoll(); };
+    pianoRoll.onToolChosen = [this] (NoteType type)
+    {
+        grabKeyboardFocus();
+        showMessage (type == NoteType::slide
+                         ? utf8 ("Slide: grający dźwięk prześlizgnie się do tej wysokości. Wstaw go po zwykłej nucie.")
+                         : type == NoteType::normal
+                             ? juce::String()
+                             : utf8 ("Rolka: dźwięk powtórzy się ") + juce::String ((int) type - (int) NoteType::roll2 + 2)
+                                   + utf8 (" razy w każdym kroku nuty."));
+    };
     rack.onFileDropped = [this] (int index, const juce::File& file) { dropSound (index, file); };
     rack.onAddChannel = [this] { grabKeyboardFocus(); addChannel(); };
     rack.onRemoveChannel = [this] (int index) { removeChannel (index); };
@@ -106,8 +113,16 @@ MainView::MainView() : browserModel (browserSettings())
         addAndMakeVisible (c);
     }
 
-    for (auto* c : std::initializer_list<juce::Component*> { &position, &rackTitle, &soundName, &message, &rack, &browser })
+    rackViewport.setViewedComponent (&rack, false);
+    rackViewport.setScrollBarsShown (true, false);
+    rackViewport.setWantsKeyboardFocus (false);
+    rackViewport.getVerticalScrollBar().setWantsKeyboardFocus (false);
+
+    for (auto* c : std::initializer_list<juce::Component*> { &position, &rackTitle, &soundName, &message,
+                                                             &rackViewport, &browser })
         addAndMakeVisible (c);
+
+    addChildComponent (pianoRoll);
 
     const auto packs = drumPacks();
     lastFolder = packs.isDirectory() ? packs : juce::File::getSpecialLocation (juce::File::userMusicDirectory);
@@ -148,7 +163,7 @@ void MainView::paint (juce::Graphics& g)
     g.fillRect (getLocalBounds().removeFromTop (barHeight));
     g.fillRect (getLocalBounds().removeFromBottom (statusHeight));
     g.setColour (colours::panel);
-    g.fillRoundedRectangle (rackPanel (getLocalBounds()).toFloat(), 8.0f);
+    g.fillRoundedRectangle (rackArea.toFloat(), 8.0f);
 
     juce::AttributedString title;
     title.append ("44beats ", juce::FontOptions (20.0f, juce::Font::bold), colours::text);
@@ -179,14 +194,49 @@ void MainView::resized()
     message.setBounds (getLocalBounds().removeFromBottom (statusHeight).reduced (margin, 4));
     browser.setBounds (belowBar (getLocalBounds()).removeFromLeft (browserWidth));
 
-    auto panel = rackPanel (getLocalBounds()).reduced (margin, 0);
+    auto right = belowBar (getLocalBounds());
+    right.removeFromLeft (browserWidth + margin);
+
+    // The rack takes what its channels need; with the piano roll open it leaves room for that.
+    const int content = rack.preferredHeight();
+    int room = right.getHeight() - headerHeight - 8;
+
+    if (pianoRoll.isVisible())
+        room = juce::jmax (3 * RackView::rowHeight, room - margin - minRollHeight);
+
+    const int visible = juce::jmin (content, room);
+    rackArea = right.removeFromTop (headerHeight + visible + 8);
+
+    auto panel = rackArea.reduced (margin, 0);
     auto header = panel.removeFromTop (headerHeight).reduced (0, 6);
     rackTitle.setBounds (header.removeFromLeft (220));
     loadButton.setBounds (header.removeFromRight (150));
     header.removeFromRight (12);
     soundName.setBounds (header);
     soundName.setJustificationType (juce::Justification::centredRight);
-    rack.setBounds (panel.removeFromTop ((Engine::defaultChannels * RackView::rowHeight)));
+    rackViewport.setBounds (panel.removeFromTop (visible));
+    rack.setSize (rackViewport.getWidth() - (content > visible ? rackViewport.getScrollBarThickness() : 0), content);
+
+    right.removeFromTop (margin);
+    pianoRoll.setBounds (right);
+}
+
+void MainView::openRoll()
+{
+    const auto& strip = channels[rack.selectedChannel()];
+    pianoRoll.setVisible (true);
+    resized();                        // the size first, so the roll can centre itself
+    pianoRoll.show (strip.slot, strip.name, juce::Colour (strip.colour));
+    repaint();
+    refreshMessage();
+}
+
+void MainView::closeRoll()
+{
+    pianoRoll.setVisible (false);
+    resized();
+    repaint();
+    refreshMessage();
 }
 
 bool MainView::keyPressed (const juce::KeyPress& key)
@@ -194,6 +244,16 @@ bool MainView::keyPressed (const juce::KeyPress& key)
     if (key == juce::KeyPress::escapeKey)
     {
         engine.stopPreview();
+        return true;
+    }
+
+    if (key == juce::KeyPress::F7Key)
+    {
+        if (pianoRoll.isVisible())
+            closeRoll();
+        else
+            openRoll();
+
         return true;
     }
 
@@ -214,8 +274,18 @@ void MainView::showDemoBeat()
 
     put (0, { 0, 7, 10 });
     put (1, { 4, 12 });
-    put (2, { 0, 2, 4, 6, 8, 10, 12, 14, 15 });
-    put (3, { 0, 7, 10 });
+    put (2, { 0, 2, 4, 6, 8, 10, 12, 14 });
+    engine.setNote (0, 2, 11, 0, { 1, NoteType::roll2 });
+    engine.setNote (0, 2, 15, 0, { 1, NoteType::roll3 });
+
+    engine.setNote (0, 3, 0, 0, { 6 });                        // 808 with a slide and a second line
+    engine.setNote (0, 3, 4, 7, { 2, NoteType::slide });
+    engine.setNote (0, 3, 7, -2, { 3 });
+    engine.setNote (0, 3, 10, 3, {});
+    engine.setNote (0, 3, 14, -5, { 2 });
+
+    rack.select (3);
+    openRoll();
     rack.repaint();
 }
 
@@ -269,6 +339,9 @@ void MainView::collectResults()
             channels.setSound (index, item.file);
             showChannel();
             rack.repaint();
+
+            if (pianoRoll.isVisible() && pianoRoll.channelSlot() == item.target)
+                pianoRoll.show (item.target, channels[index].name, juce::Colour (channels[index].colour));
 
             if (playWhenReady[(size_t) item.target])
             {
@@ -422,6 +495,7 @@ void MainView::addChannel()
     rack.rebuild();
     rack.select (index);
     channelsChanged();
+    rackViewport.setViewPosition (0, rack.getHeight());        // show the new row
 }
 
 void MainView::removeChannel (int index)
@@ -444,6 +518,11 @@ void MainView::channelsChanged()
     resized();
     repaint();
     showChannel();
+
+    if (pianoRoll.isVisible() && channels.indexOfSlot (pianoRoll.channelSlot()) < 0)
+        openRoll();                                            // its channel is gone: show the selected one
+    else
+        pianoRoll.grid().repaint();
 }
 
 void MainView::showChannel()
@@ -464,8 +543,9 @@ void MainView::showMessage (const juce::String& text)
 void MainView::refreshMessage()
 {
     const auto text = status.text();
-    message.setText (text.isNotEmpty() ? text
-                                       : utf8 ("Dźwięk: klik = odsłuch, dwuklik lub przeciągnięcie = na kanał. "
-                                               "Kratka: lewy wstawia, prawy usuwa. Spacja: Play."),
-                     juce::dontSendNotification);
+    const auto hint = pianoRoll.isVisible()
+        ? utf8 ("Piano roll: klik = nuta, przeciągnij w prawo = długość, prawy = usuń. Spacja: Play. F7: zamknij.")
+        : utf8 ("Klik w nazwę kanału: piano roll. Dźwięk: dwuklik lub przeciągnij na kanał. Spacja: Play.");
+
+    message.setText (text.isNotEmpty() ? text : hint, juce::dontSendNotification);
 }

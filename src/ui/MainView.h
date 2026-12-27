@@ -7,11 +7,12 @@
 #include "engine/DeviceKeeper.h"
 #include "engine/Engine.h"
 #include "BrowserView.h"
+#include "PianoRollView.h"
 #include "RackView.h"
 #include "StatusLine.h"
 
 /** The whole window content: transport and patterns, the sound browser, the channel
-    rack and a message line. Owns the engine and the audio device. */
+    rack, the piano roll under it and a message line. Owns the engine and the audio device. */
 class MainView : public juce::Component,
                  public juce::DragAndDropContainer,
                  private juce::ChangeListener,
@@ -58,6 +59,8 @@ private:
     void addChannel();
     void removeChannel (int index);
     void channelsChanged();
+    void openRoll();                                       // for the selected channel
+    void closeRoll();
     void collectResults();                                 // from the loader and the folder scan
     void scanFolders();
     void chooseFolder();
@@ -80,6 +83,9 @@ private:
     juce::TextButton loadButton;
     ChannelList channels { engine };
     RackView rack { engine, channels };
+    juce::Viewport rackViewport;
+    PianoRollView pianoRoll { engine };
+    juce::Rectangle<int> rackArea;                         // the panel behind the rack
     BrowserModel browserModel;
     BrowserView browser { browserModel };
     BackgroundLoader loader;

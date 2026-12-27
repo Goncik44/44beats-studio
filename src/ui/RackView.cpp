@@ -159,6 +159,9 @@ void RackView::paintAt (juce::Point<int> point, bool erase)
             engine.setStep (pattern, slot, s, ! erase);
             repaint (cellBounds (i, s).expanded (3));
 
+            if (onEdit != nullptr)
+                onEdit();
+
             if (! erase)
             {
                 if (! engine.hasSample (slot))

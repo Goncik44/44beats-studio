@@ -264,6 +264,21 @@ struct RackChannelTests : juce::UnitTest
             expectEquals (rack.selectedChannel(), 3);
         }
 
+        beginTest ("putting or removing a step is announced, so the piano roll can follow");
+        {
+            Engine engine;
+            ChannelList channels (engine);
+            RackView rack (engine, channels);
+            rack.setSize (912, rack.preferredHeight());
+            int edits = 0;
+            rack.onEdit = [&edits] { ++edits; };
+
+            rack.paintAt (rack.cellBounds (0, 0).getCentre(), false);
+            rack.paintAt (rack.cellBounds (0, 0).getCentre(), false);    // already there
+            rack.paintAt (rack.cellBounds (0, 0).getCentre(), true);
+            expectEquals (edits, 2);
+        }
+
         beginTest ("a sound dropped on the add row asks for a new channel");
         {
             Engine engine;
