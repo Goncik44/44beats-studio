@@ -40,6 +40,9 @@ struct SnapshotTool : juce::UnitTest
             view.keyPressed (juce::KeyPress (juce::KeyPress::F7Key));
             picture ("roll", 1280, 800);
             picture ("roll", 960, 600);
+            view.keyPressed (juce::KeyPress (juce::KeyPress::F9Key));
+            picture ("mixer", 1280, 800);
+            picture ("mixer", 960, 600);
 
             // Only without unsaved changes, so no question can appear on the screen.
             if (! view.hasUnsavedChanges())

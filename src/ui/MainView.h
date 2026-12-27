@@ -8,6 +8,7 @@
 #include "engine/Engine.h"
 #include "model/ProjectActions.h"
 #include "BrowserView.h"
+#include "MixerView.h"
 #include "PianoRollView.h"
 #include "PlaylistView.h"
 #include "RackView.h"
@@ -27,7 +28,7 @@ public:
 };
 
 /** The whole window content: the file menu, transport and patterns, the sound browser,
-    the channel rack, under it the playlist or the piano roll, and a message line.
+    the channel rack, under it the playlist, piano roll or mixer, and a message line.
     Owns the engine, the project and the audio device. */
 class MainView : public juce::Component,
                  public juce::DragAndDropContainer,
@@ -79,7 +80,10 @@ private:
     void removeChannel (int index);
     void channelsChanged();
     void openRoll();                                       // for the selected channel
-    void closeRoll();                                      // back to the playlist
+    void openMixer();
+    void showPlaylist();                                   // instead of the piano roll or the mixer
+    void chooseExportFile();
+    void exportTo (juce::File);
     void setSongMode (bool);
     void showMode();                                       // PAT or SONG lit
     void showFileMenu();
@@ -104,7 +108,8 @@ private:
     juce::AudioSourcePlayer player;
     StatusLine status;
 
-    juce::TextButton fileButton { "Plik" }, playButton { "Play" }, patButton { "PAT" }, songButton { "SONG" };
+    juce::TextButton fileButton { "Plik" }, playButton { "Play" }, patButton { "PAT" }, songButton { "SONG" },
+                     mixerButton { "Mikser" };
     juce::Slider tempo;
     juce::Label position;
     std::array<PatternButton, Engine::numPatterns> patternButtons;
@@ -115,6 +120,7 @@ private:
     juce::Viewport rackViewport;
     PianoRollView pianoRoll { engine };
     PlaylistView playlist { engine };
+    MixerView mixer { engine, channels };
     ProjectSession session { engine, channels };
     ProjectActions actions { session, projectDialogs() };
     juce::Rectangle<int> rackArea;                         // the panel behind the rack
