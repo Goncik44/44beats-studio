@@ -1,5 +1,6 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "model/Project.h"
+#include "model/ProjectActions.h"
 
 namespace
 {
@@ -242,3 +243,174 @@ struct ProjectTests : juce::UnitTest
 };
 
 static ProjectTests projectTests;
+
+struct ProjectActionsTests : juce::UnitTest
+{
+    ProjectActionsTests() : juce::UnitTest ("Project actions") {}
+
+    void runTest() override
+    {
+        const auto folder = juce::File::createTempFile ("actions");
+        expect (folder.createDirectory().wasOk());
+
+        Engine engine;
+        ChannelList channels (engine);
+        ProjectSession session (engine, channels);
+
+        // The answers the "dialogs" give, and what was asked.
+        auto answer = ProjectActions::Answer::cancel;
+        juce::File toSave, toOpen;
+        int asked = 0, savePicks = 0, openPicks = 0, replaced = 0, quits = 0;
+        juce::String problem;
+        std::function<void (ProjectActions::Answer)> pending;
+        bool holdTheQuestion = false;
+
+        ProjectActions actions (session, {
+            [&] (auto reply) { ++asked; if (holdTheQuestion) pending = reply; else reply (answer); },
+            [&] (auto reply) { ++openPicks; reply (toOpen); },
+            [&] (auto reply) { ++savePicks; reply (toSave); } });
+        actions.onReplaced = [&] { ++replaced; };
+        actions.onProblem = [&] (const juce::String& text) { problem = text; };
+        const auto quit = [&] { actions.close ([&] { ++quits; }); };
+
+        const auto reset = [&]
+        {
+            session.startNew();
+            answer = ProjectActions::Answer::cancel;
+            toSave = toOpen = juce::File();
+            asked = savePicks = openPicks = replaced = quits = 0;
+            problem.clear();
+        };
+        const auto change = [&] { engine.setStep (0, 0, 0, true); };
+
+        beginTest ("without changes nothing is asked");
+        {
+            reset();
+            actions.startNew();
+            quit();
+            expectEquals (asked, 0);
+            expectEquals (replaced, 1);
+            expectEquals (quits, 1);
+        }
+
+        beginTest ("cancel keeps everything");
+        {
+            reset();
+            change();
+            actions.startNew();
+            actions.open();
+            quit();
+            expectEquals (asked, 3);
+            expectEquals (replaced + quits + openPicks + savePicks, 0);
+            expect (engine.getStep (0, 0, 0));
+        }
+
+        beginTest ("choosing not to save throws the changes away");
+        {
+            reset();
+            change();
+            answer = ProjectActions::Answer::discard;
+            actions.startNew();
+            expectEquals (replaced, 1);
+            expect (! engine.getStep (0, 0, 0));
+            expectEquals (savePicks, 0);
+        }
+
+        beginTest ("choosing to save writes the file first, adding the ending");
+        {
+            reset();
+            change();
+            answer = ProjectActions::Answer::save;
+            toSave = folder.getChildFile ("mój beat v.2");
+            quit();
+            const auto written = folder.getChildFile ("mój beat v.2.44beats");
+            expect (written.existsAsFile());
+            expect (session.file() == written);
+            expectEquals (quits, 1);
+        }
+
+        beginTest ("when the save is given up or fails, nothing is thrown away");
+        {
+            reset();
+            change();
+            answer = ProjectActions::Answer::save;
+            actions.startNew();                                   // no file chosen
+            quit();
+            expectEquals (replaced + quits, 0);
+            expect (engine.getStep (0, 0, 0));
+
+            toSave = folder.getChildFile ("taken.44beats");
+            expect (toSave.createDirectory().wasOk());
+            quit();
+            expectEquals (quits, 0);
+            expect (problem.isNotEmpty() && session.isDirty());
+            expect (! actions.isBusy());
+        }
+
+        beginTest ("save asks for a file only the first time");
+        {
+            reset();
+            change();
+            toSave = folder.getChildFile ("one.44beats");
+            actions.save();
+            engine.setStep (0, 0, 4, true);
+            actions.save();
+            expectEquals (savePicks, 1);
+            expect (! session.isDirty());
+
+            toSave = folder.getChildFile ("two.44beats");
+            actions.saveAs();
+            expectEquals (savePicks, 2);
+            expect (session.file() == toSave);
+        }
+
+        beginTest ("open asks about changes, then for a file; a bad file changes nothing");
+        {
+            reset();
+            change();
+            toSave = folder.getChildFile ("good.44beats");
+            actions.save();
+            engine.setStep (0, 0, 8, true);
+
+            answer = ProjectActions::Answer::discard;
+            actions.open();                                       // no file chosen
+            expectEquals (replaced, 0);
+            expect (engine.getStep (0, 0, 8));
+
+            toOpen = folder.getChildFile ("bad.44beats");
+            expect (toOpen.replaceWithText ("nonsense"));
+            actions.open();
+            expect (problem.isNotEmpty() && engine.getStep (0, 0, 8));
+            expectEquals (replaced, 0);
+
+            toOpen = folder.getChildFile ("good.44beats");
+            actions.open();
+            expectEquals (replaced, 1);
+            expect (engine.getStep (0, 0, 0) && ! engine.getStep (0, 0, 8));
+            expect (! session.isDirty());
+        }
+
+        beginTest ("while a question is open a second request waits its turn out");
+        {
+            reset();
+            change();
+            holdTheQuestion = true;
+            actions.startNew();
+            actions.open();
+            quit();
+            expectEquals (asked, 1);
+            expect (actions.isBusy());
+            pending (ProjectActions::Answer::cancel);
+            expect (! actions.isBusy());
+            quit();
+            expectEquals (asked, 2);
+            pending (ProjectActions::Answer::discard);
+            expectEquals (quits, 1);
+            holdTheQuestion = false;
+        }
+
+        folder.deleteRecursively();
+    }
+};
+
+static ProjectActionsTests projectActionsTests;

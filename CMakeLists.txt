@@ -26,6 +26,7 @@ set(ENGINE_SOURCES
     src/engine/Engine.cpp
     src/model/ChannelList.cpp
     src/model/Project.cpp
+    src/model/ProjectActions.cpp
     src/engine/SampleLoader.cpp)
 set(TEST_SOURCES
     tests/TestMain.cpp
