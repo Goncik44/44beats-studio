@@ -18,6 +18,7 @@ FetchContent_MakeAvailable(JUCE)
 set(ENGINE_SOURCES
     src/engine/BackgroundLoader.cpp
     src/browser/BrowserModel.cpp
+    src/browser/LibraryScan.cpp
     src/browser/SoundLibrary.cpp
     src/engine/ChannelPlayer.cpp
     src/engine/Clock.cpp

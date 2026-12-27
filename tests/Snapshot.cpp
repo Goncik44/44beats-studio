@@ -21,6 +21,7 @@ struct SnapshotTool : juce::UnitTest
         {
             MainView view;
             view.showDemoBeat();
+            view.waitForBackgroundWork();
 
             for (const auto size : { juce::Point<int> (1280, 800), juce::Point<int> (960, 600) })
             {

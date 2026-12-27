@@ -1,4 +1,5 @@
 #include <juce_audio_formats/juce_audio_formats.h>
+#include "browser/LibraryScan.h"
 #include "engine/BackgroundLoader.h"
 
 namespace
@@ -96,3 +97,40 @@ struct LoaderTests : juce::UnitTest
 };
 
 static LoaderTests loaderTests;
+
+struct LibraryScanTests : juce::UnitTest
+{
+    LibraryScanTests() : juce::UnitTest ("Library scan") {}
+
+    void runTest() override
+    {
+        const auto folder = juce::File::createTempFile ("scan");
+        const auto a = folder.getChildFile ("A"), b = folder.getChildFile ("B");
+        expect (a.getChildFile ("one.wav").create().wasOk() && b.getChildFile ("two.wav").create().wasOk());
+
+        beginTest ("the list arrives from the background, and a newer scan wins");
+        {
+            LibraryScan scan;
+            std::vector<SoundFile> found;
+            scan.start ({ a });
+            scan.start ({ b });
+            int deliveries = 0;
+
+            for (int tries = 0; tries < 2000 && scan.isBusy(); ++tries)
+            {
+                if (scan.take (found))
+                    ++deliveries;
+
+                juce::Thread::sleep (1);
+            }
+
+            expectEquals (deliveries, 1);
+            expectEquals ((int) found.size(), 1);
+            expectEquals (found.empty() ? juce::String() : found[0].name, juce::String ("two"));
+        }
+
+        folder.deleteRecursively();
+    }
+};
+
+static LibraryScanTests libraryScanTests;

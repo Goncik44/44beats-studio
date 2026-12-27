@@ -1,14 +1,19 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <array>
+#include "browser/BrowserModel.h"
+#include "browser/LibraryScan.h"
+#include "engine/BackgroundLoader.h"
 #include "engine/DeviceKeeper.h"
 #include "engine/Engine.h"
+#include "BrowserView.h"
 #include "RackView.h"
 #include "StatusLine.h"
 
-/** The whole window content: transport and patterns, the channel rack and a
-    message line. Owns the engine and the audio device. */
+/** The whole window content: transport and patterns, the sound browser, the channel
+    rack and a message line. Owns the engine and the audio device. */
 class MainView : public juce::Component,
+                 public juce::DragAndDropContainer,
                  private juce::ChangeListener,
                  private juce::Timer
 {
@@ -21,6 +26,7 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
 
     void showDemoBeat();                                   // a simple beat in P1, for pictures of the window
+    void waitForBackgroundWork();                          // for those pictures: sounds and list in place
 
 private:
     struct EngineSource : juce::AudioSource
@@ -43,11 +49,14 @@ private:
     };
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override;   // the audio device changed
-    void timerCallback() override;                                     // the position display
+    void timerCallback() override;                                     // position display, background results
     void togglePlay();
     void choosePattern (int pattern);
     void chooseSample();
-    bool load (int channel, const juce::File&);
+    void load (int channel, const juce::File&, bool playWhenReady);
+    void collectResults();                                 // from the loader and the folder scan
+    void scanFolders();
+    void chooseFolder();
     void showChannel();                                    // the header follows the selected channel
     void showMessage (const juce::String&);
     void refreshMessage();
@@ -66,6 +75,12 @@ private:
     juce::Label rackTitle, soundName, message;
     juce::TextButton loadButton;
     RackView rack { engine };
+    BrowserModel browserModel;
+    BrowserView browser { browserModel };
+    BackgroundLoader loader;
+    LibraryScan scan;
+    std::array<bool, Engine::numChannels> playWhenReady {};
+    bool packsOpened = false;
     std::array<juce::String, Engine::numChannels> soundNames;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::File lastFolder;

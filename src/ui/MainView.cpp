@@ -10,6 +10,8 @@ namespace
     constexpr int statusHeight = 32;
     constexpr int margin = 12;
     constexpr int headerHeight = 40;
+    constexpr int browserWidth = 228;
+    constexpr int previewTarget = -1;
 
     juce::File drumPacks()
     {
@@ -18,20 +20,35 @@ namespace
                    .getChildFile ("drumkits");
     }
 
-    juce::Rectangle<int> rackPanel (juce::Rectangle<int> window)
+    juce::File browserSettings()
+    {
+        return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+                   .getChildFile ("44beats studio")
+                   .getChildFile ("browser.txt");
+    }
+
+    juce::Rectangle<int> belowBar (juce::Rectangle<int> window)
     {
         window.removeFromTop (barHeight);
-        return window.reduced (margin).removeFromTop (headerHeight + RackView::preferredHeight + margin);
+        window.removeFromBottom (statusHeight);
+        return window.reduced (margin);
+    }
+
+    juce::Rectangle<int> rackPanel (juce::Rectangle<int> window)
+    {
+        auto area = belowBar (window);
+        area.removeFromLeft (browserWidth + margin);
+        return area.removeFromTop (headerHeight + RackView::preferredHeight + margin);
     }
 }
 
-MainView::MainView()
+MainView::MainView() : browserModel (browserSettings())
 {
     setWantsKeyboardFocus (true);
 
     playButton.setColour (juce::TextButton::buttonColourId, colours::accent);
     playButton.setColour (juce::TextButton::textColourOffId, colours::background);
-    playButton.onClick = [this] { togglePlay(); };
+    playButton.onClick = [this] { grabKeyboardFocus(); togglePlay(); };
 
     tempo.setSliderStyle (juce::Slider::LinearHorizontal);
     tempo.setTextBoxStyle (juce::Slider::TextBoxLeft, true, 90, 28);
@@ -49,7 +66,7 @@ MainView::MainView()
         auto& button = patternButtons[(size_t) p];
         button.setButtonText ("P" + juce::String (p + 1));
         button.setColour (juce::TextButton::buttonOnColourId, patternColour (p));
-        button.onClick = [this, p] { choosePattern (p); };
+        button.onClick = [this, p] { grabKeyboardFocus(); choosePattern (p); };
     }
 
     loadButton.setButtonText (utf8 ("Wczytaj dźwięk"));
@@ -59,7 +76,19 @@ MainView::MainView()
     soundName.setColour (juce::Label::textColourId, colours::muted);
     message.setColour (juce::Label::textColourId, colours::muted);
 
-    rack.onChannelChosen = [this] (int) { showChannel(); };
+    rack.onChannelChosen = [this] (int) { grabKeyboardFocus(); showChannel(); };
+    rack.onFileDropped = [this] (int channel, const juce::File& file)
+    {
+        showChannel();
+        load (channel, file, true);
+    };
+
+    browser.onPreview = [this] (const juce::File& file) { loader.request (previewTarget, file); };
+    browser.onChoose = [this] (const juce::File& file) { load (rack.selectedChannel(), file, true); };
+    browser.onStopPreview = [this] { engine.stopPreview(); };
+    browser.onAddFolder = [this] { chooseFolder(); };
+    browser.onFoldersChanged = [this] { scanFolders(); };
+    browser.onLeaveSearch = [this] { grabKeyboardFocus(); };
     rack.onSilentChannel = [this] (int channel)
     {
         showMessage (utf8 ("Kanał ") + utf8 (channelInfo (channel).name)
@@ -79,7 +108,7 @@ MainView::MainView()
         addAndMakeVisible (c);
     }
 
-    for (auto* c : std::initializer_list<juce::Component*> { &position, &rackTitle, &soundName, &message, &rack })
+    for (auto* c : std::initializer_list<juce::Component*> { &position, &rackTitle, &soundName, &message, &rack, &browser })
         addAndMakeVisible (c);
 
     const auto packs = drumPacks();
@@ -93,10 +122,11 @@ MainView::MainView()
         engine.setCutsItself (c, channelInfo (c).cutsItself);
 
         if (kit[(size_t) c] != juce::File())
-            load (c, kit[(size_t) c]);
+            load (c, kit[(size_t) c], false);
     }
 
     rack.syncControls();
+    scanFolders();
     choosePattern (0);
     showChannel();
     timerCallback();
@@ -124,6 +154,7 @@ void MainView::paint (juce::Graphics& g)
     g.setColour (colours::panel);
     g.fillRect (getLocalBounds().removeFromTop (barHeight));
     g.fillRect (getLocalBounds().removeFromBottom (statusHeight));
+    g.setColour (colours::panel);
     g.fillRoundedRectangle (rackPanel (getLocalBounds()).toFloat(), 8.0f);
 
     juce::AttributedString title;
@@ -153,6 +184,7 @@ void MainView::resized()
     }
 
     message.setBounds (getLocalBounds().removeFromBottom (statusHeight).reduced (margin, 4));
+    browser.setBounds (belowBar (getLocalBounds()).removeFromLeft (browserWidth));
 
     auto panel = rackPanel (getLocalBounds()).reduced (margin, 0);
     auto header = panel.removeFromTop (headerHeight).reduced (0, 6);
@@ -166,6 +198,12 @@ void MainView::resized()
 
 bool MainView::keyPressed (const juce::KeyPress& key)
 {
+    if (key == juce::KeyPress::escapeKey)
+    {
+        engine.stopPreview();
+        return true;
+    }
+
     if (key != juce::KeyPress::spaceKey)
         return false;
 
@@ -188,6 +226,100 @@ void MainView::showDemoBeat()
     rack.repaint();
 }
 
+void MainView::waitForBackgroundWork()
+{
+    for (int tries = 0; tries < 5000 && (loader.isBusy() || scan.isBusy()); ++tries)
+    {
+        collectResults();
+        juce::Thread::sleep (2);
+    }
+
+    // Open down to some sounds, for the picture.
+    for (int row = 1; row < 5 && row < browser.getNumRows(); ++row)
+        browser.clickRow (row, 0);
+}
+
+void MainView::collectResults()
+{
+    std::vector<SoundFile> found;
+
+    if (scan.take (found))
+    {
+        browserModel.setFiles (std::move (found));
+
+        // The packs folder starts open, so the packs are there without a click.
+        if (! packsOpened && drumPacks().isDirectory())
+        {
+            browserModel.toggleFolder (drumPacks().getFileName());
+            packsOpened = true;
+        }
+
+        browser.setScanning (false);
+        browser.refresh();
+    }
+
+    BackgroundLoader::Loaded item;
+
+    while (loader.take (item))
+    {
+        if (item.result.failed())
+        {
+            showMessage (item.result.getErrorMessage());
+        }
+        else if (item.target == previewTarget)
+        {
+            engine.preview (std::move (item.sample));
+        }
+        else
+        {
+            const auto channel = (size_t) item.target;
+            engine.setSample (item.target, std::move (item.sample));
+            soundNames[channel] = item.file.getFileName();
+            showChannel();
+            rack.repaint();
+
+            if (playWhenReady[channel])
+            {
+                showMessage ({});
+                engine.audition (item.target);
+            }
+        }
+    }
+}
+
+void MainView::scanFolders()
+{
+    juce::Array<juce::File> folders;
+
+    if (drumPacks().isDirectory())
+        folders.add (drumPacks());
+
+    for (const auto& folder : browserModel.extraFolders())
+        folders.addIfNotAlreadyThere (folder);
+
+    browser.setScanning (true);
+    scan.start (std::move (folders));
+}
+
+void MainView::chooseFolder()
+{
+    chooser = std::make_unique<juce::FileChooser> (utf8 ("Wybierz folder z dźwiękami"), lastFolder);
+
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                          [this] (const juce::FileChooser& finished)
+                          {
+                              const auto folder = finished.getResult();
+
+                              if (folder.isDirectory())
+                              {
+                                  browserModel.addFolder (folder);
+                                  scanFolders();
+                              }
+
+                              grabKeyboardFocus();
+                          });
+}
+
 void MainView::changeListenerCallback (juce::ChangeBroadcaster*)
 {
     status.setDeviceMissing (! keeper.check());
@@ -196,6 +328,8 @@ void MainView::changeListenerCallback (juce::ChangeBroadcaster*)
 
 void MainView::timerCallback()
 {
+    collectResults();
+
     const int step = engine.getPlayingStep();
     position.setText (step < 0 ? juce::String ("-") : juce::String (step + 1) + " / 16", juce::dontSendNotification);
 
@@ -256,32 +390,17 @@ void MainView::chooseSample()
                               if (file != juce::File())
                               {
                                   lastFolder = file.getParentDirectory();
-
-                                  if (load (channel, file))
-                                      engine.audition (channel);
+                                  load (channel, file, true);
                               }
 
                               grabKeyboardFocus();
                           });
 }
 
-bool MainView::load (int channel, const juce::File& file)
+void MainView::load (int channel, const juce::File& file, bool playIt)
 {
-    std::shared_ptr<const Sample> sample;
-    const auto result = loadSample (file, sample);
-
-    if (result.failed())
-    {
-        showMessage (result.getErrorMessage());
-        return false;
-    }
-
-    engine.setSample (channel, std::move (sample));
-    soundNames[(size_t) channel] = file.getFileName();
-    showChannel();
-    showMessage ({});
-    rack.repaint();
-    return true;
+    playWhenReady[(size_t) channel] = playIt;
+    loader.request (channel, file);      // the result is picked up by the timer
 }
 
 void MainView::showChannel()
@@ -303,7 +422,7 @@ void MainView::refreshMessage()
 {
     const auto text = status.text();
     message.setText (text.isNotEmpty() ? text
-                                       : utf8 ("Lewy przycisk: wstaw. Prawy: usuń. Spacja: Play. "
-                                               "Klik w nazwę kanału: odsłuch i wybór."),
+                                       : utf8 ("Dźwięk: klik = odsłuch, dwuklik lub przeciągnięcie = na kanał. "
+                                               "Kratka: lewy wstawia, prawy usuwa. Spacja: Play."),
                      juce::dontSendNotification);
 }
