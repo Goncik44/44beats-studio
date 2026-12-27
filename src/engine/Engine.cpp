@@ -48,6 +48,7 @@ void Engine::prepare (double sampleRate, int maxBlock)
     const juce::ScopedLock lock (controlLock);
     deviceRate = sampleRate;
     clock.prepare (sampleRate);
+    channels[(size_t) previewSlot].source = nullptr;       // an old preview must not replay
 
     for (auto& channel : channels)
     {
@@ -83,6 +84,13 @@ void Engine::publish (Channel& channel)
         channel.pending = std::move (next);
         channel.hasPending = true;
     }
+}
+
+void Engine::preview (std::shared_ptr<const Sample> sample)
+{
+    const juce::ScopedLock lock (controlLock);
+    channels[(size_t) previewSlot].source = std::move (sample);
+    publish (channels[(size_t) previewSlot]);
 }
 
 void Engine::setStep (int patternIndex, int channel, int step, bool on) noexcept
@@ -167,6 +175,15 @@ void Engine::takeNewSamples (juce::AudioBuffer<float>& out) noexcept
         channel.player.stopAll();
         channel.player.sample.swap (channel.pending);                    // freed later, on the window thread
         channel.hasPending = false;
+
+        if (&channel == &channels[(size_t) previewSlot] && channel.player.sample != nullptr)
+        {
+            for (auto& other : channels)
+                other.player.fadePreviews();
+
+            channel.gain = targetGain (channel);
+            channel.player.start (0, false, true);
+        }
     }
 
     swapLock.exit();
@@ -224,7 +241,7 @@ void Engine::process (juce::AudioBuffer<float>& out) noexcept
         {
             playingStep = hits[i].step;
 
-            for (size_t c = 0; c < channels.size(); ++c)
+            for (size_t c = 0; c < rows.size(); ++c)
                 if ((rows[c].load() & (1u << hits[i].step)) != 0)
                     channels[c].player.start (hits[i].offset, channels[c].cutsItself);
         }

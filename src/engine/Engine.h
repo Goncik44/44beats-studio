@@ -38,6 +38,9 @@ public:
 
     void audition (int channel) noexcept;              // one preview at a time, even when stopped
 
+    void preview (std::shared_ptr<const Sample> sample);   // plays a sound that is on no channel
+    void stopPreview()                                 { preview (nullptr); }
+
     void setPlaying (bool shouldPlay) noexcept         { playing = shouldPlay; }
     bool isPlaying() const noexcept                    { return playing; }
     void setBpm (double newBpm) noexcept               { bpm = newBpm; }
@@ -71,13 +74,14 @@ private:
 
     void publish (Channel&);                           // hands the source, at device rate, to the audio thread
     void takeNewSamples (juce::AudioBuffer<float>& out) noexcept;
+    static constexpr int previewSlot = numChannels;
 
     juce::CriticalSection controlLock;                 // window thread
     double deviceRate = 0.0;
 
     juce::SpinLock swapLock;                           // the audio thread only tries it, and only swaps
 
-    std::array<Channel, numChannels> channels;
+    std::array<Channel, numChannels + 1> channels;     // the last one plays browser previews
     std::array<std::array<std::atomic<unsigned>, numChannels>, numPatterns> steps {};   // one bit per step
     std::atomic<int> pattern { 0 };
     std::atomic<unsigned> auditions { 0 };             // one bit per channel

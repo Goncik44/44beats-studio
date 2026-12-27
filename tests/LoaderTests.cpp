@@ -1,0 +1,98 @@
+#include <juce_audio_formats/juce_audio_formats.h>
+#include "engine/BackgroundLoader.h"
+
+namespace
+{
+    juce::File soundFile (float value)
+    {
+        const auto file = juce::File::createTempFile (".wav");
+        std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
+        auto writer = juce::WavAudioFormat().createWriterFor (stream, juce::AudioFormatWriterOptions()
+                                                                          .withSampleRate (48000)
+                                                                          .withNumChannels (1)
+                                                                          .withBitsPerSample (32));
+        juce::AudioBuffer<float> data (1, 100);
+
+        for (int i = 0; i < 100; ++i)
+            data.setSample (0, i, value);
+
+        writer->writeFromAudioSampleBuffer (data, 0, 100);
+        return file;
+    }
+
+    std::vector<BackgroundLoader::Loaded> waitForAll (BackgroundLoader& loader)
+    {
+        std::vector<BackgroundLoader::Loaded> all;
+        BackgroundLoader::Loaded next;
+
+        for (int tries = 0; tries < 2000 && loader.isBusy(); ++tries)
+        {
+            while (loader.take (next))
+                all.push_back (next);
+
+            juce::Thread::sleep (1);
+        }
+
+        return all;
+    }
+}
+
+struct LoaderTests : juce::UnitTest
+{
+    LoaderTests() : juce::UnitTest ("Loader") {}
+
+    void runTest() override
+    {
+        const auto first = soundFile (0.2f), second = soundFile (0.4f);
+        const auto missing = juce::File::createTempFile (".wav");
+
+        beginTest ("a file comes back loaded, a bad one comes back with a message");
+        {
+            BackgroundLoader loader;
+            loader.request (2, first);
+            loader.request (3, missing);
+            const auto all = waitForAll (loader);
+
+            expectEquals ((int) all.size(), 2);
+
+            if (all.size() != 2)
+                return;
+
+            expectEquals (all[0].target, 2);
+            expect (all[0].result.wasOk() && all[0].sample != nullptr && all[0].file == first);
+            expectEquals (all[1].target, 3);
+            expect (all[1].result.failed() && all[1].sample == nullptr);
+        }
+
+        beginTest ("for one target only the newest request is delivered");
+        {
+            BackgroundLoader loader;
+
+            for (int i = 0; i < 20; ++i)
+                loader.request (-1, first);
+
+            loader.request (-1, second);
+            loader.request (0, first);
+            const auto all = waitForAll (loader);
+
+            int previews = 0;
+            juce::File last;
+
+            for (const auto& item : all)
+                if (item.target == -1)
+                {
+                    ++previews;
+                    last = item.file;
+                }
+
+            expectEquals (previews, 1);
+            expect (last == second);
+            expectEquals ((int) all.size(), 2);
+        }
+
+        first.deleteFile();
+        second.deleteFile();
+    }
+};
+
+static LoaderTests loaderTests;

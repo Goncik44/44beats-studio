@@ -315,6 +315,60 @@ struct EngineTests : juce::UnitTest
             expect (e.patternIsAudible());
         }
 
+        beginTest ("a browser preview plays once, and a newer one replaces it");
+        {
+            Engine e;
+            e.prepare (48000, 512);
+            e.preview (makeSwell (5 * 48000, 0.2f));
+            render (e, 2048);
+            expect (render (e, 512).getMagnitude (0, 512) > 0.05f * half);
+
+            float last = 0.2f * 0.8f * half, step = 0.0f;
+            e.preview (makeSample (48000, 1, 0.5f, true));
+            step = biggestStep (render (e, 512), last);
+            expectLessThan (step, 0.3f);                    // the new hit, not a cut of the old one
+            expectEquals (render (e, 512).getMagnitude (0, 512), 0.0f);
+        }
+
+        beginTest ("a preview can be stopped, and Play or a channel preview ends it");
+        {
+            Engine e;
+            e.prepare (48000, 512);
+            const auto loop = makeSwell (5 * 48000, 0.2f);
+            e.setSample (0, makeSample (48000, 1, 0.5f, true));
+
+            const auto silentAfter = [&] (auto&& action)
+            {
+                e.setPlaying (false);
+                render (e, 512);
+                e.preview (loop);
+                render (e, 2048);
+                action();
+                render (e, 512);
+                return render (e, 512).getMagnitude (0, 512) == 0.0f;
+            };
+
+            expect (silentAfter ([&] { e.stopPreview(); }));
+            expect (silentAfter ([&] { e.setPlaying (true); }));      // the pattern is empty
+            expect (silentAfter ([&] { e.audition (0); }));
+        }
+
+        beginTest ("a preview does not touch the channels, and does not replay on a new sound card");
+        {
+            Engine e;
+            e.prepare (48000, 512);
+            e.preview (makeSwell (5 * 48000, 0.2f));
+
+            for (int channel = 0; channel < Engine::numChannels; ++channel)
+                expect (! e.hasSample (channel));
+
+            expect (! e.patternIsAudible());
+            render (e, 2048);
+            e.prepare (44100, 512);
+            render (e, 512);
+            expectEquals (render (e, 512).getMagnitude (0, 512), 0.0f);
+        }
+
         beginTest ("the playing step is reported, and -1 when stopped");
         {
             Engine e;

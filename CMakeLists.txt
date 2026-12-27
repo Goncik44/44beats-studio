@@ -16,6 +16,7 @@ FetchContent_MakeAvailable(JUCE)
 
 # Sources shared by the app and the tests. Later tasks append here.
 set(ENGINE_SOURCES
+    src/engine/BackgroundLoader.cpp
     src/browser/BrowserModel.cpp
     src/browser/SoundLibrary.cpp
     src/engine/ChannelPlayer.cpp
@@ -29,6 +30,7 @@ set(TEST_SOURCES
     tests/ClockTests.cpp
     tests/DeviceTests.cpp
     tests/EngineTests.cpp
+    tests/LoaderTests.cpp
     tests/RackTests.cpp
     tests/Snapshot.cpp)
 
