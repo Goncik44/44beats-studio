@@ -38,6 +38,7 @@ set(TEST_SOURCES
     tests/EngineTests.cpp
     tests/EffectsTests.cpp
     tests/LoaderTests.cpp
+    tests/MixerTests.cpp
     tests/PianoRollTests.cpp
     tests/ProjectTests.cpp
     tests/PlaylistTests.cpp
@@ -51,6 +52,7 @@ set(UI_SOURCES
     src/ui/BrowserView.cpp
     src/ui/DefaultKit.cpp
     src/ui/MainView.cpp
+    src/ui/MixerView.cpp
     src/ui/PianoRollView.cpp
     src/ui/PlaylistView.cpp
     src/ui/RackView.cpp)
