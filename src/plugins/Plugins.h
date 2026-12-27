@@ -46,8 +46,12 @@ public:
     static juce::Array<juce::File> systemFolders();
 
     std::shared_ptr<PluginInstrument> load (const juce::File&, juce::String& error);
+    /** A plugin no longer where the project left it is looked for, by file name, in these folders. */
     std::shared_ptr<PluginInstrument> restore (const juce::String& description, const juce::MemoryBlock& state,
-                                               juce::String& error);
+                                               juce::String& error, const juce::Array<juce::File>& folders = {});
+
+    /** Whether two descriptions are of one plugin, wherever its file is. */
+    static bool samePlugin (const juce::String& description, const juce::String& other);
 
 private:
     std::shared_ptr<PluginInstrument> create (const juce::PluginDescription&, juce::String& error);

@@ -12,35 +12,55 @@ namespace
     constexpr int warmUp = (int) (0.5 * exportRate);
     // A sound can be 30 s, twice that an octave down, and then the echo and reverb.
     constexpr int longestRingOut = (int) (75 * exportRate);
-    constexpr int quietEnough = (int) exportRate;          // a second of silence ends the file
+    constexpr int quietKept = (int) exportRate;            // the silence at the end of the file
+    constexpr int quietAfterPlugins = (int) (5 * exportRate);   // their echoes can leave long gaps
     constexpr float silence = 1.0e-4f;                     // -80 dB
 
-    /** Plays the engine from the start into the writer. Returns the frames written, -1 on failure. */
-    juce::int64 render (Engine& engine, juce::AudioFormatWriter& writer)
+    /** Plays the engine from the start into the writer until it has been quiet for that long,
+        keeping one second of the quiet. Returns the frames written, -1 on failure. */
+    juce::int64 render (Engine& engine, juce::AudioFormatWriter& writer, int quietToEnd)
     {
         juce::AudioBuffer<float> block (2, blockSize);
+        juce::AudioBuffer<float> held (2, quietToEnd + blockSize);   // quiet that may turn out to be a pause
         juce::int64 written = 0;
         int ringing = 0, quiet = 0;
         engine.setPlaying (true);
 
-        while (ringing < longestRingOut && quiet < quietEnough)
+        const auto write = [&] (const juce::AudioBuffer<float>& audio, int length)
+        {
+            if (length > 0 && ! writer.writeFromAudioSampleBuffer (audio, 0, length))
+                return false;
+
+            written += length;
+            return true;
+        };
+
+        while (ringing < longestRingOut && quiet < quietToEnd)
         {
             engine.process (block);
-
-            if (! writer.writeFromAudioSampleBuffer (block, 0, blockSize))
-                return -1;
-
-            written += blockSize;
 
             if (engine.hasFinished())
             {
                 ringing += blockSize;
+
                 // A pause inside a sound is not its end.
-                quiet = ! engine.isSounding() && block.getMagnitude (0, blockSize) < silence ? quiet + blockSize : 0;
+                if (! engine.isSounding() && block.getMagnitude (0, blockSize) < silence)
+                {
+                    for (int side = 0; side < 2; ++side)
+                        held.copyFrom (side, quiet, block, side, 0, blockSize);
+
+                    quiet += blockSize;
+                    continue;
+                }
             }
+
+            if (! write (held, quiet) || ! write (block, blockSize))
+                return -1;
+
+            quiet = 0;
         }
 
-        return written;
+        return write (held, juce::jmin (quiet, quietKept)) ? written : -1;
     }
 }
 
@@ -110,7 +130,7 @@ juce::Result exportWav (const Engine& live, const ChannelList& channels, const j
         if (writer == nullptr)
             return failed;
 
-        frames = render (*engine, *writer);
+        frames = render (*engine, *writer, plugins ? quietAfterPlugins : quietKept);
 
         if (frames < 0 || ! writer->flush())
             return failed;

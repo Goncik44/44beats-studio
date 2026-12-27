@@ -1,6 +1,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "ui/MainView.h"
 #include "ui/Theme.h"
+#include "FakeInstrument.h"
 
 /** Set SNAPSHOT_DIR to get pictures of the window without opening one. */
 struct SnapshotTool : juce::UnitTest
@@ -21,6 +22,7 @@ struct SnapshotTool : juce::UnitTest
         {
             MainView view;
             view.waitForBackgroundWork();
+            view.openSomeSounds();
             expect (! view.hasUnsavedChanges());                  // a fresh start asks nothing on close
             view.showDemoBeat();
             expect (! view.hasUnsavedChanges());
@@ -63,6 +65,38 @@ struct SnapshotTool : juce::UnitTest
             }
 
             view.showDemoBeat();                                  // saved again, so New asks nothing
+
+            // A project whose plugin is not here: a double click in the browser must not replace it.
+            const auto temp = juce::File::createTempFile ("missing");
+            temp.createDirectory();
+            const auto project = temp.getChildFile ("m.44beats");
+            {
+                Engine engine;
+                ChannelList channels (engine);
+                channels.setPlugin (0, std::make_shared<FakeInstrument>(),
+                                    R"(<PLUGIN name="Gone" format="VST3" file="C:\nowhere\Gone.vst3" uniqueId="1"/>)", "Gone");
+                expect (ProjectSession (engine, channels).save (project).wasOk());
+            }
+            const auto wav = temp.getChildFile ("hit.wav");
+            {
+                std::unique_ptr<juce::OutputStream> stream = wav.createOutputStream();
+                auto writer = juce::WavAudioFormat().createWriterFor (stream, juce::AudioFormatWriterOptions()
+                                                                                  .withSampleRate (44100)
+                                                                                  .withNumChannels (1)
+                                                                                  .withBitsPerSample (24));
+                juce::AudioBuffer<float> data (1, 100);
+                data.clear();
+                data.setSample (0, 0, 0.00001f);                 // the loader refuses pure silence; -100 dB
+                writer->writeFromAudioSampleBuffer (data, 0, 100);
+            }
+            expect (view.openProject (project));
+            view.waitForBackgroundWork();
+            expect (! view.hasUnsavedChanges());
+            view.chooseSound (wav);
+            view.waitForBackgroundWork();
+            expect (! view.hasUnsavedChanges(), "a double click threw the missing plugin away");
+            picture ("missing", 1280, 800);
+            temp.deleteRecursively();
 
             // Only without unsaved changes, so no question can appear on the screen.
             if (! view.hasUnsavedChanges())

@@ -119,6 +119,43 @@ struct PluginTests : juce::UnitTest
             }
         }
 
+        beginTest ("a plugin moved to another folder is found there, with its settings");
+        {
+            const auto plugin = host.load (synthFile, error);
+            expect (plugin != nullptr, error);
+
+            if (plugin != nullptr)
+            {
+                plugin->prepare (rate, block);
+                plugin->instance().getParameters()[0]->setValueNotifyingHost (0.5f);
+                play (*plugin, 4);
+
+                const auto elsewhere = folder.getChildFile ("moved");
+                expect (synthFile.copyDirectoryTo (elsewhere.getChildFile (synthFile.getFileName())));
+                const auto gone = plugin->description().replace (synthFile.getFullPathName(),
+                                                                 "C:\\nowhere\\" + synthFile.getFileName());
+                expect (gone != plugin->description());
+                expect (PluginHost::samePlugin (gone, plugin->description()));
+                const auto otherId = [] (const juce::String& description)
+                {
+                    const auto xml = juce::parseXML (description);
+                    xml->setAttribute ("uniqueId", "1");
+                    return xml->toString();
+                };
+                expect (! PluginHost::samePlugin (gone, otherId (gone)));
+                expect (! PluginHost::samePlugin ("nonsense", "nonsense"));
+
+                const auto found = host.restore (gone, plugin->getState(), error, { elsewhere });
+                expect (found != nullptr, error);
+
+                if (found != nullptr)
+                    expect (found->getState() == plugin->getState());
+
+                // Another plugin that only has the same file name will not do.
+                expect (host.restore (otherId (gone), {}, error, { elsewhere }) == nullptr);
+            }
+        }
+
         beginTest ("played through the engine on the beat");
         {
             const auto plugin = host.load (synthFile, error);

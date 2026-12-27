@@ -161,19 +161,60 @@ std::shared_ptr<PluginInstrument> PluginHost::load (const juce::File& file, juce
     return nullptr;
 }
 
+namespace
+{
+    bool read (const juce::String& description, juce::PluginDescription& into)
+    {
+        const auto xml = juce::parseXML (description);
+        return xml != nullptr && into.loadFromXml (*xml);
+    }
+}
+
+bool PluginHost::samePlugin (const juce::String& description, const juce::String& other)
+{
+    juce::PluginDescription first, second;
+
+    return read (description, first) && read (other, second)
+           && first.pluginFormatName == second.pluginFormatName && first.uniqueId == second.uniqueId;
+}
+
 std::shared_ptr<PluginInstrument> PluginHost::restore (const juce::String& description, const juce::MemoryBlock& state,
-                                                       juce::String& error)
+                                                       juce::String& error, const juce::Array<juce::File>& folders)
 {
     juce::PluginDescription details;
-    const auto xml = juce::parseXML (description);
 
-    if (xml == nullptr || ! details.loadFromXml (*xml))
+    if (! read (description, details))
     {
         error = utf8 ("Zapis wtyczki w projekcie jest uszkodzony.");
         return nullptr;
     }
 
-    if (! juce::File::isAbsolutePath (details.fileOrIdentifier) || ! juce::File (details.fileOrIdentifier).exists())
+    const bool absolute = juce::File::isAbsolutePath (details.fileOrIdentifier);
+    bool found = absolute && juce::File (details.fileOrIdentifier).exists();
+
+    // Moved, or installed somewhere else: the same file name, holding the same plugin, will do.
+    if (! found && absolute)
+    {
+        const auto name = juce::File (details.fileOrIdentifier).getFileName();
+
+        for (const auto& candidate : find (folders))
+        {
+            if (found || ! candidate.getFileName().equalsIgnoreCase (name))
+                continue;
+
+            juce::OwnedArray<juce::PluginDescription> types;
+            manager.getFormat (0)->findAllTypesForFile (types, candidate.getFullPathName());
+
+            for (const auto* type : types)
+                if (! found && type->uniqueId == details.uniqueId)
+                {
+                    details = *type;
+                    found = true;
+                }
+        }
+    }
+
+    if (! found)
     {
         error = utf8 ("Brakuje wtyczki ") + details.name + ".";
         return nullptr;

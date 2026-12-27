@@ -3,6 +3,7 @@
 #include "model/ProjectActions.h"
 #include "model/WavExport.h"
 #include "FakeInstrument.h"
+#include "ui/ChannelUse.h"
 
 namespace
 {
@@ -847,21 +848,6 @@ struct PluginProjectTests : juce::UnitTest
             expect (channels[4].sound == juce::File());
         }
 
-        beginTest ("a project from before plugins opens without any");
-        {
-            const juce::String old = R"({ "app": "44beats studio", "version": 2, "tempo": 100.0,
-                "master": { "volume": 1.0, "limiter": true },
-                "channels": [ { "slot": 0, "name": "Kick", "colour": "ffff8f5e", "defaultVolume": 80,
-                                "namedBySound": false, "sound": "", "volume": 0.5, "muted": false, "cuts": false,
-                                "filter": 1.0, "drive": false, "reverb": false, "echo": false, "sidechain": false } ],
-                "notes": [], "clips": [] })";
-            Engine engine;
-            ChannelList channels (engine);
-            made.clear();
-            expect (readProject (old, engine, channels, maker()).wasOk());
-            expect (channels[0].plugin.isEmpty() && made.empty());
-        }
-
         const auto load = [] (const juce::File& wav)
         {
             juce::AudioFormatManager formats;
@@ -877,6 +863,78 @@ struct PluginProjectTests : juce::UnitTest
 
             return audio;
         };
+
+        beginTest ("a channel whose plugin is missing still counts as holding one");
+        {
+            Engine engine;
+            ChannelList channels (engine);
+            expect (holds (engine, channels[4]) == Holds::nothing);
+            channels.setSound (0, folder.getChildFile ("x.wav"));
+            expect (holds (engine, channels[0]) == Holds::sound);
+            channels.setPlugin (4, std::make_shared<FakeInstrument>(), "description-A", "Synth");
+            expect (holds (engine, channels[4]) == Holds::plugin);
+            engine.setInstrument (channels[4].slot, nullptr);                   // as when it cannot be loaded
+            expect (holds (engine, channels[4]) == Holds::missingPlugin);
+        }
+
+        beginTest ("a plugin that goes quiet for a while is not cut off in the export");
+        {
+            // Repeats its note a second and a half after letting it go, like a slow delay.
+            struct Echoing : FakeInstrument
+            {
+                juce::int64 released = -1, clock = 0;
+
+                void process (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi, const Transport& now) noexcept override
+                {
+                    for (const auto metadata : midi)
+                        if (metadata.getMessage().isNoteOff())
+                            released = clock + metadata.samplePosition;
+
+                    FakeInstrument::process (buffer, midi, now);
+
+                    for (int i = 0; i < buffer.getNumSamples(); ++i)
+                        if (released >= 0 && clock + i >= released + 66150 && clock + i < released + 70560)
+                            for (int side = 0; side < 2; ++side)
+                                buffer.setSample (side, i, 0.1f);
+
+                    clock += buffer.getNumSamples();
+                }
+            };
+
+            Engine engine;
+            ChannelList channels (engine);
+            channels.setPlugin (4, std::make_shared<FakeInstrument>(), "description-A", "Synth");
+            engine.setStep (0, channels[4].slot, 15, true);
+            engine.setBpm (120);
+            const auto wav = folder.getChildFile ("echo.wav");
+            const PluginMaker echoing = [] (const juce::String&, const juce::MemoryBlock&, juce::String&)
+            {
+                return std::shared_ptr<Instrument> (std::make_shared<Echoing>());
+            };
+            expect (exportWav (engine, channels, wav, echoing).wasOk());
+            const auto audio = load (wav);
+
+            // Four bars, then the repeat of the last note, then a second of quiet and no more.
+            const int repeat = 4 * 88200 + 66150;
+            expect (audio.getNumSamples() > repeat + 4000);
+            expect (audio.getNumSamples() < repeat + 4410 + 44100 + 1024);
+            expect (audio.getNumSamples() > repeat && audio.getMagnitude (repeat, 4000) > 0.02f);
+        }
+
+        beginTest ("a project from before plugins opens without any");
+        {
+            const juce::String old = R"({ "app": "44beats studio", "version": 2, "tempo": 100.0,
+                "master": { "volume": 1.0, "limiter": true },
+                "channels": [ { "slot": 0, "name": "Kick", "colour": "ffff8f5e", "defaultVolume": 80,
+                                "namedBySound": false, "sound": "", "volume": 0.5, "muted": false, "cuts": false,
+                                "filter": 1.0, "drive": false, "reverb": false, "echo": false, "sidechain": false } ],
+                "notes": [], "clips": [] })";
+            Engine engine;
+            ChannelList channels (engine);
+            made.clear();
+            expect (readProject (old, engine, channels, maker()).wasOk());
+            expect (channels[0].plugin.isEmpty() && made.empty());
+        }
 
         beginTest ("the export plays a second copy of the plugin, from the first sample");
         {

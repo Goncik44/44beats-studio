@@ -104,15 +104,20 @@ MainView::MainView() : browserModel (browserSettings())
     loadButton.setButtonText (utf8 ("Wczytaj dźwięk"));
     loadButton.onClick = [this]
     {
-        if (engine.getInstrument (channels[rack.selectedChannel()].slot) != nullptr)
-            openPluginWindow();
-        else
-            chooseSample();
+        const auto& strip = channels[rack.selectedChannel()];
+
+        switch (holds (engine, strip))
+        {
+            case Holds::plugin:         openPluginWindow(); break;
+            case Holds::missingPlugin:  showMessage (missingPluginText (strip)); break;
+            case Holds::sound:
+            case Holds::nothing:        chooseSample(); break;
+        }
     };
     pluginButton.onClick = [this] { grabKeyboardFocus(); showPluginMenu(); };
     session.makePlugin = [this] (const juce::String& description, const juce::MemoryBlock& state, juce::String& error)
     {
-        return std::shared_ptr<Instrument> (pluginHost.restore (description, state, error));
+        return std::shared_ptr<Instrument> (pluginHost.restore (description, state, error, pluginFolders()));
     };
 
     rackTitle.setFont (juce::FontOptions (15.0f, juce::Font::bold));
@@ -157,20 +162,19 @@ MainView::MainView() : browserModel (browserSettings())
     rack.onRemoveChannel = [this] (int index) { removeChannel (index); };
 
     browser.onPreview = [this] (const juce::File& file) { loader.request (previewTarget, file); };
-    browser.onChoose = [this] (const juce::File& file)
-    {
-        // A double click must not throw a plugin and its settings away.
-        if (engine.getInstrument (channels[rack.selectedChannel()].slot) != nullptr)
-            showMessage (utf8 ("Na tym kanale jest wtyczka. Wybierz inny kanał (albo przeciągnij dźwięk na ten, żeby ją zastąpić)."));
-        else
-            load (rack.selectedChannel(), file, true);
-    };
+    browser.onChoose = [this] (const juce::File& file) { chooseSound (file); };
     browser.onStopPreview = [this] { engine.stopPreview(); };
     browser.onAddFolder = [this] { chooseFolder(); };
     browser.onFoldersChanged = [this] { scanFolders(); };
     browser.onLeaveSearch = [this] { grabKeyboardFocus(); };
     rack.onSilentChannel = [this] (int index)
     {
+        if (holds (engine, channels[index]) == Holds::missingPlugin)
+        {
+            showMessage (missingPluginText (channels[index]));
+            return;
+        }
+
         showMessage (utf8 ("Kanał ") + channels[index].name
                      + utf8 (" nie ma dźwięku. Kliknij jego nazwę, potem „Wczytaj dźwięk”."));
     };
@@ -442,6 +446,11 @@ void MainView::waitForBackgroundWork()
         juce::Thread::sleep (2);
     }
 
+    collectResults();                     // what finished before the first look
+}
+
+void MainView::openSomeSounds()
+{
     // Open down to some sounds, for the picture.
     for (int row = 1; row < 5 && row < browser.getNumRows(); ++row)
         browser.clickRow (row, 0);
@@ -770,7 +779,7 @@ void MainView::loadProjectSounds()
 
     if (! plugins.isEmpty())
         notes.add (utf8 ("Nie udało się wczytać wtyczek: ") + plugins.joinIntoString (", ")
-                   + utf8 (". Ich ustawienia zostają w projekcie."));
+                   + utf8 (". Ich ustawienia zostają w projekcie: wybierz tę wtyczkę z „Wtyczka...” na jej kanale."));
 
     if (! notes.isEmpty())
         showMessage (notes.joinIntoString (" "));
@@ -1002,9 +1011,15 @@ void MainView::putPlugin (const juce::File& file)
 
     // Onto the selected channel when there is nothing on it to lose, else onto a new one.
     int index = rack.selectedChannel();
-    const auto& strip = channels[index];
+    const auto use = holds (engine, channels[index]);
+    const bool comingBack = use == Holds::missingPlugin
+                            && PluginHost::samePlugin (channels[index].plugin, plugin->description());
 
-    if (engine.hasSound (strip.slot) || strip.sound != juce::File() || strip.plugin.isNotEmpty())
+    if (comingBack)
+    {
+        plugin->setState (channels[index].pluginState);     // the plugin this channel was waiting for
+    }
+    else if (use != Holds::nothing)
     {
         index = channels.add();
 
@@ -1048,6 +1063,41 @@ bool MainView::openPluginWindow()
 
     showMessage (utf8 ("Ta wtyczka nie ma własnego okna."));
     return false;
+}
+
+bool MainView::openProject (const juce::File& file)
+{
+    if (session.open (file).failed())
+        return false;
+
+    projectReplaced();
+    return true;
+}
+
+void MainView::chooseSound (const juce::File& file)
+{
+    const auto& strip = channels[rack.selectedChannel()];
+
+    // A double click must not throw a plugin and its settings away.
+    switch (holds (engine, strip))
+    {
+        case Holds::plugin:
+            showMessage (utf8 ("Na tym kanale jest wtyczka. Wybierz inny kanał (albo przeciągnij dźwięk na ten, żeby ją zastąpić)."));
+            break;
+        case Holds::missingPlugin:
+            showMessage (missingPluginText (strip));
+            break;
+        case Holds::sound:
+        case Holds::nothing:
+            load (rack.selectedChannel(), file, true);
+            break;
+    }
+}
+
+juce::String MainView::missingPluginText (const ChannelStrip& strip) const
+{
+    return utf8 ("Brakuje wtyczki ") + pluginName (strip)
+           + utf8 (", jej ustawienia czekają w projekcie. Dodaj jej folder przez „Wtyczka...” i otwórz projekt jeszcze raz.");
 }
 
 void MainView::load (int index, const juce::File& file, bool playIt)
@@ -1125,16 +1175,18 @@ void MainView::showChannel()
 {
     const auto& strip = channels[rack.selectedChannel()];
 
-    const bool loaded = engine.getInstrument (strip.slot) != nullptr;
-    const auto what = strip.plugin.isNotEmpty() ? (loaded ? pluginName (strip) + utf8 (" (wtyczka)")
-                                                          : utf8 ("brak wtyczki ") + pluginName (strip))
+    const auto use = holds (engine, strip);
+    const bool loaded = use == Holds::plugin;
+    const auto what = loaded ? pluginName (strip) + utf8 (" (wtyczka)")
+                      : use == Holds::missingPlugin ? utf8 ("brak wtyczki ") + pluginName (strip)
                       : strip.sound == juce::File() ? utf8 ("brak dźwięku")
                                                     : strip.sound.getFileName();
 
     soundName.setText (strip.name == pluginName (strip) && loaded ? strip.name + utf8 (" (wtyczka)")
                                                                    : strip.name + ": " + what,
                        juce::dontSendNotification);
-    loadButton.setButtonText (loaded ? utf8 ("Okno wtyczki") : utf8 ("Wczytaj dźwięk"));
+    loadButton.setButtonText (loaded ? utf8 ("Okno wtyczki")
+                              : use == Holds::missingPlugin ? utf8 ("Brak wtyczki") : utf8 ("Wczytaj dźwięk"));
 }
 
 void MainView::showMessage (const juce::String& text)

@@ -9,6 +9,7 @@
 #include "model/ProjectActions.h"
 #include "plugins/Plugins.h"
 #include "BrowserView.h"
+#include "ChannelUse.h"
 #include "MixerView.h"
 #include "PianoRollView.h"
 #include "PlaylistView.h"
@@ -50,7 +51,10 @@ public:
 
     void showDemoBeat();                                   // a simple beat in P1, for pictures of the window
     void waitForBackgroundWork();                          // for those pictures: sounds and list in place
+    void openSomeSounds();                                 // once, for the same pictures
     void putPlugin (const juce::File&);                    // on the selected channel if empty, else a new one
+    bool openProject (const juce::File&);
+    void chooseSound (const juce::File&);                  // a double click on it in the browser
 
 private:
     struct EngineSource : juce::AudioSource
@@ -81,6 +85,7 @@ private:
     void choosePluginFolder();
     juce::Array<juce::File> pluginFolders() const;
     bool openPluginWindow();                               // of the selected channel
+    juce::String missingPluginText (const ChannelStrip&) const;
     void load (int index, const juce::File&, bool playWhenReady);   // index in the channel list
     void dropSound (int index, const juce::File&);         // index past the end: a new channel
     void addChannel();

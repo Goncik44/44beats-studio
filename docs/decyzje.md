@@ -127,3 +127,28 @@
 - Final: minor (deferred): no tests for a tempo change while the echo rings, or for sample rates other than 44,1 and 48 kHz
 - Na etap 7: wtyczka to instrument na kanale - jej wyjście ma iść przez `Channel::bus` (efekty, fader, sidechain); eksport kopiuje projekt do drugiego silnika, więc musi też kopiować stan wtyczek.
 
+## Etap 7
+
+- Wtyczki: przycisk „Wtyczka...” nad rackiem. Wtyczka trafia na zaznaczony kanał, gdy jest pusty, inaczej na nowy. „Okno wtyczki” otwiera jej okno. Kanał ma dźwięk albo wtyczkę.
+- Szukane foldery: systemowe foldery VST3, `Documents\claude music master\surge` (tam jest przenośny Surge XT) i dodane przez użytkownika (`%APPDATA%\44beats studio\plugin-folders.txt`).
+- Projekty zapisują się w wersji 3 (opis i ustawienia wtyczki); starsze otwierają się bez zmian. Program sprzed etapu 7 nie otworzy nowych projektów.
+- Ruling: plugins are listed by file name and loaded only when picked - a broken plugin cannot stop the start - cost if wrong: an effect is offered and refused only when picked.
+- Ruling: MIDI note 60 + pitch; a rack step is one step long; slide notes play as ordinary notes; rolls retrigger - as FL does with VST plugins - cost if wrong: no glide on plugin channels.
+- Ruling: a double click in the browser does not replace a plugin, dragging a sound onto its channel does - cost if wrong: one more step to replace.
+- Ruling: a loaded plugin processes one silent block with the project tempo - Surge keeps the tempo in its settings and the project looked changed right after Open - cost if wrong: none seen.
+- Ruling: the plugin window is owned by the program window, so it stays above it - cost if wrong: odd window stacking; not tried on screen.
+- Ruling: with plugins the unsaved-changes star is checked every 2 s - reading Surge settings takes 3 ms - cost if wrong: the star is late.
+- Final: fixed (RED→GREEN, suite 1035/1035; with window checks and Surge XT 1070/1070): a double click or "Wczytaj dźwięk" could erase a missing plugin's settings; a moved plugin was never found again; the export could cut a plugin's echo at a pause over 1 s (now waits 5 s, keeps 1 s).
+- Final: Ruling: a crashing plugin takes the program down (plugins run inside it) - cost if wrong: unsaved work lost.
+- Final: Ruling: plugin delay is not compensated; only the first instrument of a file is offered; "cut itself" does nothing on plugins; Space does not play while a plugin window has the keyboard; plugins hear the song position from Play, not from the start bar - cost if wrong: none worth a change now.
+- Final: Ruling: a removed plugin stays in memory until its slot is used again - it keeps destruction off the audio thread - cost if wrong: memory.
+- Final: minor (deferred): a note held while the sound card changes gets no note-off
+- Final: minor (deferred): a tried-out note can cut a sequenced note of the same pitch short (same block only)
+- Final: minor (deferred): when picking a plugin fails, the selected channel's plugin window still opens
+- Final: minor (deferred): an added plugin folder cannot be removed in the program; the folders are searched on every click of "Wtyczka..."
+- Final: minor (deferred): dragging in the mixer or playlist reads every plugin's settings on each change (stutter with many plugins)
+- Final: minor (deferred): save does not check the 200 MB limit that open has
+- Final: minor (deferred): export reports success without saying that a missing plugin's channel is not in the file
+- Final: minor (deferred): no wait cursor while a project with plugins opens
+- Na etap 8: instalator musi brać tylko program (nie testową wtyczkę); otwieranie projektu dwuklikiem może użyć `MainView::openProject`; folder `claude music master` to ustawienie z tego komputera.
+
