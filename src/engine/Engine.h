@@ -27,7 +27,9 @@ public:
     static constexpr int maxChannels = 16;
     static constexpr int defaultChannels = 5;
     static constexpr int minPitch = -12, maxPitch = 12;   // semitones from the sound's own pitch
-    static constexpr int numPatterns = 4;
+    static constexpr int numPatterns = 8;
+    static constexpr int numTracks = 5;                // of the playlist
+    static constexpr int maxBars = 128;
     static constexpr int numSteps = 16;
     static constexpr float headroom = 0.5f;            // room for channels adding up, until the mixer
 
@@ -45,7 +47,20 @@ public:
     void clearChannel (int channel);                   // notes, sound and settings
     void setPattern (int newPattern) noexcept;
     int getPattern() const noexcept                    { return pattern; }
-    bool patternIsAudible() const;                     // a step on a channel that has a sound
+    void copyPattern (int from, int to) noexcept;      // replaces what `to` had
+    void clearPattern (int pattern) noexcept;
+
+    void setClip (int track, int bar, int pattern) noexcept;
+    void removeClip (int track, int bar) noexcept;
+    std::optional<int> getClip (int track, int bar) const noexcept;
+    int songLength() const noexcept;                   // bars up to the last clip
+    void setSongMode (bool song) noexcept              { songMode = song; }
+    bool isSongMode() const noexcept                   { return songMode; }
+    void setStartBar (int bar) noexcept                { startBar = juce::jlimit (0, maxBars - 1, bar); }
+    int getStartBar() const noexcept                   { return startBar; }
+    int getPlayingBar() const noexcept                 { return playingBar; }  // -1 unless a song plays
+
+    bool somethingToHear() const;                      // Play would be heard: notes on a channel with a sound
 
     void setVolume (int channel, float volume) noexcept;       // 0..1
     float getVolume (int channel) const noexcept;
@@ -66,6 +81,7 @@ public:
     void setPlaying (bool shouldPlay) noexcept         { playing = shouldPlay; }
     bool isPlaying() const noexcept                    { return playing; }
     void setBpm (double newBpm) noexcept               { bpm = newBpm; }
+    double getBpm() const noexcept                     { return bpm; }
     int getPlayingStep() const noexcept                { return playingStep; }   // -1 when stopped
 
 private:
@@ -109,7 +125,8 @@ private:
 
     bool hasNotes (int pattern, int channel) const noexcept;
     void playTick (int tick) noexcept;                 // audio thread
-    int slideTicksAt (int pattern, int channel, int step) const noexcept;   // 0: no slide to hold on to
+    int patternsNow (int tick, int* playingNow) noexcept;   // audio thread: which patterns sound
+    int slideTicksAt (int pattern, int channel, int step) const noexcept;   // -1: a new note starts
     void renderChannels (juce::AudioBuffer<float>& out, int from, int to,
                          const float* gainAtStart, const float* gainAtEnd) noexcept;
 
@@ -140,4 +157,11 @@ private:
     std::atomic<bool> playing { false };
     std::atomic<double> bpm { 140.0 };
     std::atomic<int> playingStep { -1 };
+
+    std::array<std::array<std::atomic<int>, maxBars>, numTracks> clips {};   // pattern + 1, 0 for none
+    std::atomic<bool> songMode { false };
+    std::atomic<int> startBar { 0 };
+    std::atomic<int> playingBar { -1 };
+    int songBar = 0;                                   // audio thread
+    bool barStarted = false;                           // audio thread: a first tick has been played
 };

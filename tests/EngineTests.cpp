@@ -265,11 +265,11 @@ struct EngineTests : juce::UnitTest
         {
             Engine e;
             e.setStep (0, 0, 16, true);
-            e.setStep (4, 0, 0, true);
+            e.setStep (Engine::numPatterns, 0, 0, true);
             e.setStep (0, Engine::maxChannels, 0, true);
             e.setStep (-1, -1, -1, true);
             expect (! e.getStep (0, 0, 16));
-            expect (! e.getStep (4, 0, 0));
+            expect (! e.getStep (Engine::numPatterns, 0, 0));
 
             for (int step = 0; step < 16; ++step)
                 expect (! e.getStep (0, 0, step));
@@ -363,15 +363,15 @@ struct EngineTests : juce::UnitTest
         beginTest ("a pattern is audible only with a step on a channel that has a sound");
         {
             Engine e;
-            expect (! e.patternIsAudible());
+            expect (! e.somethingToHear());
             e.setStep (0, 4, 0, true);                       // Melodia has no sound
-            expect (! e.patternIsAudible());
+            expect (! e.somethingToHear());
             e.setSample (0, makeSample (48000, 1, 0.8f, true));
-            expect (! e.patternIsAudible());
+            expect (! e.somethingToHear());
             e.setStep (1, 0, 0, true);                       // another pattern
-            expect (! e.patternIsAudible());
+            expect (! e.somethingToHear());
             e.setStep (0, 0, 8, true);
-            expect (e.patternIsAudible());
+            expect (e.somethingToHear());
         }
 
         beginTest ("a browser preview plays once, and a newer one replaces it");
@@ -421,7 +421,7 @@ struct EngineTests : juce::UnitTest
             for (int channel = 0; channel < Engine::maxChannels; ++channel)
                 expect (! e.hasSample (channel));
 
-            expect (! e.patternIsAudible());
+            expect (! e.somethingToHear());
             render (e, 2048);
             e.prepare (44100, 512);
             render (e, 512);
@@ -613,6 +613,162 @@ struct EngineTests : juce::UnitTest
             Bench bench (makeRamp (48000));
             bench.engine.audition (0, 12);
             expectWithinAbsoluteError (render (bench.engine, 4000).getSample (0, 1000), 2000.0f / 48000.0f * half, 0.0001f);
+        }
+
+        // 120 BPM at 48 kHz: a bar is 96000 samples. A one-sample hit shows where notes start.
+        const auto songBench = [] (Engine& e)
+        {
+            e.prepare (48000, 96000);
+            e.setBpm (120);
+            e.setVolume (0, 1.0f);
+            e.setSample (0, makeSample (48000, 1, 0.8f, true));
+            e.setStep (0, 0, 0, true);                       // pattern 1: the first beat
+            e.setStep (1, 0, 4, true);                       // pattern 2: the second beat
+            e.setSongMode (true);
+        };
+        const auto bar = [] (Engine& e) { return render (e, 96000); };
+        const auto hitAt = [] (const juce::AudioBuffer<float>& b, int sample) { return b.getSample (0, sample); };
+
+        beginTest ("a song plays its bars in order and then starts again");
+        {
+            Engine e;
+            songBench (e);
+            e.setClip (0, 0, 0);
+            e.setClip (0, 1, 1);
+            expectEquals (e.songLength(), 2);
+            e.setPlaying (true);
+
+            auto out = bar (e);
+            expect (hitAt (out, 0) > 0.3f && countLouderThan (out, 0.01f) == 1);
+            expectEquals (e.getPlayingBar(), 0);
+            out = bar (e);
+            expect (hitAt (out, 24000) > 0.3f && countLouderThan (out, 0.01f) == 1);
+            expectEquals (e.getPlayingBar(), 1);
+            out = bar (e);
+            expect (hitAt (out, 0) > 0.3f);
+            expectEquals (e.getPlayingBar(), 0);
+        }
+
+        beginTest ("patterns placed in one bar play together, the same one twice only once");
+        {
+            Engine e;
+            songBench (e);
+            e.setClip (0, 0, 0);
+            e.setClip (2, 0, 1);
+            e.setClip (4, 0, 0);
+            e.setPlaying (true);
+            const auto out = bar (e);
+            expectEquals (countLouderThan (out, 0.01f), 2);
+            expectWithinAbsoluteError (hitAt (out, 0), 0.8f * half, 0.001f);
+        }
+
+        beginTest ("an empty bar is silent, and so is an empty playlist");
+        {
+            Engine e;
+            songBench (e);
+            e.setPlaying (true);
+            expectEquals (bar (e).getMagnitude (0, 96000), 0.0f);
+            expectEquals (e.getPlayingBar(), -1);
+            expectEquals (e.songLength(), 0);
+
+            e.setPlaying (false);
+            bar (e);
+            e.setClip (0, 1, 0);
+            e.setPlaying (true);
+            expectEquals (bar (e).getMagnitude (0, 96000), 0.0f);
+            expect (hitAt (bar (e), 0) > 0.3f);
+        }
+
+        beginTest ("playback starts at the chosen bar, from the top when it is past the end");
+        {
+            Engine e;
+            songBench (e);
+            e.setClip (0, 0, 0);
+            e.setClip (0, 1, 1);
+            e.setStartBar (1);
+            e.setPlaying (true);
+            expect (hitAt (bar (e), 24000) > 0.3f);
+
+            e.setPlaying (false);
+            bar (e);
+            e.setStartBar (7);
+            e.setPlaying (true);
+            expect (hitAt (bar (e), 0) > 0.3f);
+        }
+
+        beginTest ("pattern mode takes no notice of the playlist");
+        {
+            Engine e;
+            songBench (e);
+            e.setSongMode (false);
+            e.setClip (0, 0, 1);
+            e.setPlaying (true);
+            expect (hitAt (bar (e), 0) > 0.3f);
+            expectEquals (e.getPlayingBar(), -1);
+        }
+
+        beginTest ("removing every clip while the song plays leaves silence, not a stuck bar");
+        {
+            Engine e;
+            songBench (e);
+            e.setClip (0, 0, 0);
+            e.setPlaying (true);
+            bar (e);
+            e.removeClip (0, 0);
+            expectEquals (bar (e).getMagnitude (0, 96000), 0.0f);
+            e.setClip (0, 0, 0);
+            bar (e);
+            expect (hitAt (bar (e), 0) > 0.3f);
+        }
+
+        beginTest ("a long note goes on into the next bar");
+        {
+            Engine e;
+            e.prepare (48000, 96000);
+            e.setBpm (120);
+            e.setSample (0, makeSwell (5 * 48000, 0.2f));
+            e.setNote (0, 0, 14, 0, { 0 });
+            e.setClip (0, 0, 0);
+            e.setClip (0, 1, 1);
+            e.setSongMode (true);
+            e.setPlaying (true);
+            bar (e);
+            expect (bar (e).getMagnitude (10000, 1000) > 0.05f);
+        }
+
+        beginTest ("there is something to hear only when the song or the pattern has it");
+        {
+            Engine e;
+            e.setSample (0, makeSample (48000, 1, 0.8f, true));
+            e.setStep (1, 0, 0, true);
+            expect (! e.somethingToHear());
+            e.setSongMode (true);
+            expect (! e.somethingToHear());
+            e.setClip (3, 5, 1);
+            expect (e.somethingToHear());
+        }
+
+        beginTest ("a pattern can be copied over another and cleared");
+        {
+            Engine e;
+            e.setNote (0, 2, 3, 5, { 2, NoteType::roll3 });
+            e.setStep (6, 1, 1, true);
+            e.copyPattern (0, 6);
+            expect (e.getNote (6, 2, 3, 5).has_value() && e.getNote (6, 2, 3, 5)->type == NoteType::roll3);
+            expect (! e.getStep (6, 1, 1) && e.getStep (0, 2, 3));
+            e.clearPattern (6);
+            expect (! e.getStep (6, 2, 3) && e.getStep (0, 2, 3));
+        }
+
+        beginTest ("clips outside the playlist are ignored");
+        {
+            Engine e;
+            e.setClip (Engine::numTracks, 0, 0);
+            e.setClip (0, Engine::maxBars, 0);
+            e.setClip (0, 0, Engine::numPatterns);
+            e.setClip (-1, -1, -1);
+            expectEquals (e.songLength(), 0);
+            expect (! e.getClip (0, 0).has_value());
         }
 
         beginTest ("the playing step is reported, and -1 when stopped");

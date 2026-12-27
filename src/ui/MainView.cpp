@@ -399,7 +399,7 @@ void MainView::timerCallback()
     const int step = engine.getPlayingStep();
     position.setText (step < 0 ? juce::String ("-") : juce::String (step + 1) + " / 16", juce::dontSendNotification);
 
-    if (silentHint && (! engine.isPlaying() || engine.patternIsAudible()))
+    if (silentHint && (! engine.isPlaying() || engine.somethingToHear()))
     {
         silentHint = false;
         showMessage ({});
@@ -425,7 +425,7 @@ void MainView::togglePlay()
     engine.setPlaying (! engine.isPlaying());
     playButton.setButtonText (engine.isPlaying() ? "Stop" : "Play");
 
-    silentHint = engine.isPlaying() && ! engine.patternIsAudible();
+    silentHint = engine.isPlaying() && ! engine.somethingToHear();
 
     if (silentHint)
         showMessage (utf8 ("W tym patternie nic nie słychać: wstaw kroki na kanale, który ma dźwięk."));

@@ -1,4 +1,5 @@
 #include "Engine.h"
+#include <algorithm>
 
 namespace
 {
@@ -173,11 +174,80 @@ void Engine::setPattern (int newPattern) noexcept
         pattern = newPattern;
 }
 
-bool Engine::patternIsAudible() const
+void Engine::copyPattern (int from, int to) noexcept
 {
+    if (from < 0 || from >= numPatterns || to < 0 || to >= numPatterns || from == to)
+        return;
+
     for (int c = 0; c < maxChannels; ++c)
-        if (hasSample (c) && hasNotes (pattern.load(), c))
-            return true;
+        for (int step = 0; step < numSteps; ++step)
+            for (int pitch = minPitch; pitch <= maxPitch; ++pitch)
+                notes[cellIndex (to, c, step, pitch)] = notes[cellIndex (from, c, step, pitch)].load();
+}
+
+void Engine::clearPattern (int patternIndex) noexcept
+{
+    if (patternIndex < 0 || patternIndex >= numPatterns)
+        return;
+
+    for (int c = 0; c < maxChannels; ++c)
+        for (int step = 0; step < numSteps; ++step)
+            for (int pitch = minPitch; pitch <= maxPitch; ++pitch)
+                notes[cellIndex (patternIndex, c, step, pitch)] = 0;
+}
+
+void Engine::setClip (int track, int bar, int patternIndex) noexcept
+{
+    if (track >= 0 && track < numTracks && bar >= 0 && bar < maxBars && patternIndex >= 0 && patternIndex < numPatterns)
+        clips[(size_t) track][(size_t) bar] = patternIndex + 1;
+}
+
+void Engine::removeClip (int track, int bar) noexcept
+{
+    if (track >= 0 && track < numTracks && bar >= 0 && bar < maxBars)
+        clips[(size_t) track][(size_t) bar] = 0;
+}
+
+std::optional<int> Engine::getClip (int track, int bar) const noexcept
+{
+    if (track < 0 || track >= numTracks || bar < 0 || bar >= maxBars)
+        return {};
+
+    const int stored = clips[(size_t) track][(size_t) bar].load();
+    return stored > 0 ? std::optional<int> (stored - 1) : std::nullopt;
+}
+
+int Engine::songLength() const noexcept
+{
+    for (int bar = maxBars - 1; bar >= 0; --bar)
+        for (const auto& track : clips)
+            if (track[(size_t) bar].load (std::memory_order_relaxed) != 0)
+                return bar + 1;
+
+    return 0;
+}
+
+bool Engine::somethingToHear() const
+{
+    std::array<bool, numPatterns> used {};
+
+    if (songMode)
+    {
+        for (int track = 0; track < numTracks; ++track)
+            for (int bar = 0; bar < maxBars; ++bar)
+                if (const auto clip = getClip (track, bar))
+                    used[(size_t) *clip] = true;
+    }
+    else
+    {
+        used[(size_t) pattern.load()] = true;
+    }
+
+    for (int c = 0; c < maxChannels; ++c)
+        if (hasSample (c))
+            for (int p = 0; p < numPatterns; ++p)
+                if (used[(size_t) p] && hasNotes (p, c))
+                    return true;
 
     return false;
 }
@@ -259,7 +329,7 @@ int Engine::slideTicksAt (int patternIndex, int channel, int step) const noexcep
             continue;
 
         if (note->type != NoteType::slide)
-            return 0;                       // the slide belongs to the note starting with it
+            return -1;
 
         ticks = juce::jmax (ticks, juce::jmax (1, note->length) * Clock::ticksPerStep);
     }
@@ -267,11 +337,52 @@ int Engine::slideTicksAt (int patternIndex, int channel, int step) const noexcep
     return ticks;
 }
 
+int Engine::patternsNow (int tick, int* playingNow) noexcept
+{
+    if (! songMode)
+    {
+        playingBar = -1;
+        songBar = startBar;
+        barStarted = false;
+        playingNow[0] = pattern.load();
+        return 1;
+    }
+
+    if (tick == 0)
+    {
+        if (barStarted)
+            ++songBar;
+
+        barStarted = true;
+    }
+
+    const int length = songLength();
+
+    if (songBar >= length)
+        songBar = 0;
+
+    playingBar = length > 0 ? songBar : -1;
+    int count = 0;
+
+    for (const auto& track : clips)
+    {
+        const int stored = track[(size_t) songBar].load (std::memory_order_relaxed);
+
+        // The same pattern on two tracks plays once, not twice as loud.
+        if (stored > 0 && std::find (playingNow, playingNow + count, stored - 1) == playingNow + count)
+            playingNow[count++] = stored - 1;
+    }
+
+    return count;
+}
+
 void Engine::playTick (int tick) noexcept
 {
     const int step = tick / Clock::ticksPerStep;
     const bool onTheStep = tick % Clock::ticksPerStep == 0;
-    const int patternIndex = pattern.load();
+
+    int playingNow[numTracks] {};
+    const int patternCount = patternsNow (tick, playingNow);
 
     if (onTheStep)
         playingStep = step;
@@ -281,10 +392,23 @@ void Engine::playTick (int tick) noexcept
         auto& channel = channels[(size_t) c];
         auto& player = channel.player;
 
-        // A note ending exactly where a slide starts is still there to be bent.
+        // A note ending exactly where a slide starts is still there to be bent,
+        // unless a new note starts there too and the slide belongs to that one.
         if (onTheStep)
-            if (const int ticks = slideTicksAt (patternIndex, c, step); ticks > 0)
+        {
+            int ticks = 0;
+            bool newNote = false;
+
+            for (int i = 0; i < patternCount; ++i)
+            {
+                const int here = slideTicksAt (playingNow[i], c, step);
+                newNote = newNote || here < 0;
+                ticks = juce::jmax (ticks, here);
+            }
+
+            if (ticks > 0 && ! newNote)
                 player.hold (ticks + 1);                   // one for the tick below
+        }
 
         player.tick();                                     // notes with a length run out
 
@@ -303,46 +427,48 @@ void Engine::playTick (int tick) noexcept
         };
 
         // Notes starting here, and rolls still running since an earlier step.
-        for (int from = 0; from <= step; ++from)
-            for (int pitch = minPitch; pitch <= maxPitch; ++pitch)
-            {
-                const auto note = unpack (notes[cellIndex (patternIndex, c, from, pitch)].load (std::memory_order_relaxed));
-
-                if (! note.has_value())
-                    continue;
-
-                if (note->type == NoteType::normal)
+        for (int i = 0; i < patternCount; ++i)
+            for (int from = 0; from <= step; ++from)
+                for (int pitch = minPitch; pitch <= maxPitch; ++pitch)
                 {
-                    if (from == step && onTheStep)
-                        hit (pitch, note->length * Clock::ticksPerStep);
-                }
-                else if (note->type != NoteType::slide)
-                {
-                    const int hitsPerStep = (int) note->type - (int) NoteType::roll2 + 2;
-                    const int every = Clock::ticksPerStep / hitsPerStep;
-                    const int end = (from + juce::jmax (1, note->length)) * Clock::ticksPerStep;
+                    const auto note = unpack (notes[cellIndex (playingNow[i], c, from, pitch)].load (std::memory_order_relaxed));
 
-                    if (tick < end && (tick - from * Clock::ticksPerStep) % every == 0)
-                        hit (pitch, note->length == 0 ? 0 : end - tick);
+                    if (! note.has_value())
+                        continue;
+
+                    if (note->type == NoteType::normal)
+                    {
+                        if (from == step && onTheStep)
+                            hit (pitch, note->length * Clock::ticksPerStep);
+                    }
+                    else if (note->type != NoteType::slide)
+                    {
+                        const int hitsPerStep = (int) note->type - (int) NoteType::roll2 + 2;
+                        const int every = Clock::ticksPerStep / hitsPerStep;
+                        const int end = (from + juce::jmax (1, note->length)) * Clock::ticksPerStep;
+
+                        if (tick < end && (tick - from * Clock::ticksPerStep) % every == 0)
+                            hit (pitch, note->length == 0 ? 0 : end - tick);
+                    }
                 }
-            }
 
         if (! onTheStep)
             continue;
 
         // Slides come last, so one placed with a note bends that note.
-        for (int pitch = minPitch; pitch <= maxPitch; ++pitch)
-        {
-            const auto note = unpack (notes[cellIndex (patternIndex, c, step, pitch)].load (std::memory_order_relaxed));
+        for (int i = 0; i < patternCount; ++i)
+            for (int pitch = minPitch; pitch <= maxPitch; ++pitch)
+            {
+                const auto note = unpack (notes[cellIndex (playingNow[i], c, step, pitch)].load (std::memory_order_relaxed));
 
-            if (! note.has_value() || note->type != NoteType::slide)
-                continue;
+                if (! note.has_value() || note->type != NoteType::slide)
+                    continue;
 
-            const int ticks = juce::jmax (1, note->length) * Clock::ticksPerStep;
+                const int ticks = juce::jmax (1, note->length) * Clock::ticksPerStep;
 
-            if (! player.slide (pitch, ticks, juce::roundToInt (ticks * clock.samplesPerTick())))
-                hit (pitch, note->length * Clock::ticksPerStep);
-        }
+                if (! player.slide (pitch, ticks, juce::roundToInt (ticks * clock.samplesPerTick())))
+                    hit (pitch, note->length * Clock::ticksPerStep);
+            }
     }
 }
 
@@ -386,6 +512,7 @@ void Engine::process (juce::AudioBuffer<float>& out) noexcept
         }
 
         playingStep = -1;
+        playingBar = -1;
     }
 
     const bool starting = nowPlaying && ! wasPlaying;
@@ -420,7 +547,11 @@ void Engine::process (juce::AudioBuffer<float>& out) noexcept
     if (nowPlaying)
     {
         if (starting)
+        {
             clock.reset();
+            songBar = startBar;
+            barStarted = false;
+        }
 
         clock.setBpm (bpm.load());
 
