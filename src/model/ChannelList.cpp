@@ -9,11 +9,24 @@ namespace
 
 ChannelList::ChannelList (Engine& e) : engine (e)
 {
-    all = { { 0, "Kick",    0xffff8f5e, 80, false, {} },
+    reset();
+}
+
+void ChannelList::replace (std::vector<ChannelStrip> strips)
+{
+    for (int slot = 0; slot < Engine::maxChannels; ++slot)
+        engine.clearChannel (slot);                  // notes and sounds of what was there
+
+    all = std::move (strips);
+}
+
+void ChannelList::reset()
+{
+    replace ({ { 0, "Kick",    0xffff8f5e, 80, false, {} },
             { 1, "Clap",    0xfff072a8, 70, false, {} },
             { 2, "Hi-hat",  0xfff5c95a, 50, false, {} },
             { 3, "808",     0xff4fbdf0, 75, false, {} },
-            { 4, "Melodia", 0xffa98cf0, 55, false, {} } };
+            { 4, "Melodia", 0xffa98cf0, 55, false, {} } });
 
     for (const auto& strip : all)
     {

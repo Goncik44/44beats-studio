@@ -27,6 +27,8 @@ public:
     int add();                                          // index of the new channel, -1 when full
     bool remove (int index);                            // false for the only channel left
     void setSound (int index, const juce::File&);
+    void reset();                                       // back to the five starting channels
+    void replace (std::vector<ChannelStrip>);           // an opened project's channels, all empty
     int indexOfSlot (int slot) const;                   // -1 when no channel uses it
 
 private:

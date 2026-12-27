@@ -25,6 +25,7 @@ set(ENGINE_SOURCES
     src/engine/DeviceKeeper.cpp
     src/engine/Engine.cpp
     src/model/ChannelList.cpp
+    src/model/Project.cpp
     src/engine/SampleLoader.cpp)
 set(TEST_SOURCES
     tests/TestMain.cpp
@@ -35,6 +36,7 @@ set(TEST_SOURCES
     tests/EngineTests.cpp
     tests/LoaderTests.cpp
     tests/PianoRollTests.cpp
+    tests/ProjectTests.cpp
     tests/RackTests.cpp
     tests/Snapshot.cpp)
 
