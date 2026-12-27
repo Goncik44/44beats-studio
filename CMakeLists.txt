@@ -15,10 +15,14 @@ FetchContent_Declare(JUCE
 FetchContent_MakeAvailable(JUCE)
 
 # Sources shared by the app and the tests. Later tasks append here.
-set(ENGINE_SOURCES src/engine/Clock.cpp)
+set(ENGINE_SOURCES
+    src/engine/Clock.cpp
+    src/engine/Engine.cpp
+    src/engine/SampleLoader.cpp)
 set(TEST_SOURCES
     tests/TestMain.cpp
-    tests/ClockTests.cpp)
+    tests/ClockTests.cpp
+    tests/EngineTests.cpp)
 
 juce_add_gui_app(Studio
     PRODUCT_NAME "44beats studio"
