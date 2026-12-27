@@ -9,6 +9,7 @@ namespace
     constexpr int blockSize = 512;
     constexpr int bitsPerSample = 24;
     constexpr int patternRepeats = 4;
+    constexpr int warmUp = (int) (0.5 * exportRate);
     // A sound can be 30 s, twice that an octave down, and then the echo and reverb.
     constexpr int longestRingOut = (int) (75 * exportRate);
     constexpr int quietEnough = (int) exportRate;          // a second of silence ends the file
@@ -43,7 +44,7 @@ namespace
     }
 }
 
-juce::Result exportWav (const Engine& live, const ChannelList& channels, const juce::File& file)
+juce::Result exportWav (const Engine& live, const ChannelList& channels, const juce::File& file, const PluginMaker& makePlugin)
 {
     if (! live.somethingToHear())
         return juce::Result::fail (utf8 ("Nie ma czego zapisać: w tym, co gra Play, nic nie słychać."));
@@ -52,14 +53,39 @@ juce::Result exportWav (const Engine& live, const ChannelList& channels, const j
     auto engine = std::make_unique<Engine>();
     ChannelList copy (*engine);
 
-    if (const auto read = readProject (writeProject (live, channels), *engine, copy); read.failed())
+    if (const auto read = readProject (writeProject (live, channels), *engine, copy, makePlugin); read.failed())
         return read;
 
+    bool plugins = false;
+
     for (const auto& strip : copy.strips())
+    {
         engine->setSample (strip.slot, live.getSample (strip.slot));
+
+        if (live.getInstrument (strip.slot) == nullptr)
+            continue;
+
+        const auto instrument = engine->getInstrument (strip.slot);
+
+        if (instrument == nullptr)
+            return juce::Result::fail (utf8 ("Nie udało się wczytać wtyczki z kanału ") + strip.name
+                                       + utf8 (" do eksportu."));
+
+        instrument->setOffline();
+        plugins = true;
+    }
 
     engine->setBarLimit (engine->isSongMode() ? engine->songLength() : patternRepeats);
     engine->prepare (exportRate, blockSize);
+
+    // A plugin may still be taking its settings in; let it run a moment before the beat starts.
+    if (plugins)
+    {
+        juce::AudioBuffer<float> block (2, blockSize);
+
+        for (int done = 0; done < warmUp; done += blockSize)
+            engine->process (block);
+    }
 
     const auto failed = juce::Result::fail (utf8 ("Nie udało się zapisać: ") + file.getFullPathName());
 

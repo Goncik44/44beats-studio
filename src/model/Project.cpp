@@ -4,9 +4,9 @@
 
 namespace
 {
-    constexpr int formatVersion = 2;                  // 2 added the mixer
+    constexpr int formatVersion = 3;                  // 2 added the mixer, 3 plugins
     constexpr const char* appName = "44beats studio";
-    constexpr juce::int64 biggestProject = 20 * 1024 * 1024;
+    constexpr juce::int64 biggestProject = 200 * 1024 * 1024;   // plugins can store a lot
 
     struct Saved
     {
@@ -67,7 +67,7 @@ namespace
         return true;
     }
 
-    bool readChannels (const juce::var& list, std::vector<Saved>& out, bool withMixer)
+    bool readChannels (const juce::var& list, std::vector<Saved>& out, int version)
     {
         if (! list.isArray() || list.size() < 1 || list.size() > Engine::maxChannels)
             return false;
@@ -101,7 +101,25 @@ namespace
             channel.muted = (bool) item["muted"];
             channel.cuts = (bool) item["cuts"];
 
-            if (withMixer)
+            if (version >= 3)
+            {
+                const auto& plugin = item["plugin"];
+                const auto& state = item["state"];
+
+                if (! plugin.isString() || ! state.isString())
+                    return false;
+
+                channel.strip.plugin = plugin.toString();
+
+                if (channel.strip.plugin.isNotEmpty())
+                {
+                    if (channel.strip.sound != juce::File()
+                        || (state.toString().isNotEmpty() && ! channel.strip.pluginState.fromBase64Encoding (state.toString())))
+                        return false;
+                }
+            }
+
+            if (version >= 2)
             {
                 if (! isLevel (item["filter"]))
                     return false;
@@ -136,9 +154,9 @@ namespace
             return juce::Result::fail (utf8 ("Ten projekt zapisała nowsza wersja programu."));
 
         const auto& tempo = root["tempo"];
-        const bool withMixer = (int) root["version"] >= 2;     // older files have no effects
+        const int version = (int) root["version"];
 
-        if (withMixer)
+        if (version >= 2)                                      // older files have no effects
         {
             const auto& master = root["master"];
 
@@ -150,7 +168,7 @@ namespace
         }
 
         if (! isNumber (tempo) || (double) tempo < 60.0 || (double) tempo > 200.0
-            || ! readChannels (root["channels"], out.channels, withMixer)
+            || ! readChannels (root["channels"], out.channels, version)
             || ! readRows<6> (root["notes"], { { { 0, Engine::numPatterns - 1 }, { 0, Engine::maxChannels - 1 },
                                                  { 0, Engine::numSteps - 1 }, { Engine::minPitch, Engine::maxPitch },
                                                  { 0, Engine::numSteps }, { 0, (int) NoteType::roll4 } } }, out.notes)
@@ -199,6 +217,14 @@ juce::String writeProject (const Engine& engine, const ChannelList& list, bool w
         channel->setProperty ("defaultVolume", strip.defaultVolume);
         channel->setProperty ("namedBySound", strip.namedBySound);
         channel->setProperty ("sound", strip.sound.getFullPathName());
+
+        // The settings come from the running plugin; one that could not be loaded keeps what it had.
+        const auto instrument = strip.plugin.isNotEmpty() ? engine.getInstrument (strip.slot) : nullptr;
+        const auto state = instrument != nullptr ? instrument->getState() : strip.pluginState;
+
+        channel->setProperty ("plugin", strip.plugin);
+        channel->setProperty ("state", strip.plugin.isNotEmpty() && state.getSize() > 0 ? state.toBase64Encoding()
+                                                                                       : juce::String());
         channel->setProperty ("volume", (double) engine.getVolume (strip.slot));
         channel->setProperty ("muted", engine.isMuted (strip.slot));
         channel->setProperty ("cuts", engine.getCutsItself (strip.slot));
@@ -232,7 +258,7 @@ juce::String writeProject (const Engine& engine, const ChannelList& list, bool w
     return juce::JSON::toString (result);
 }
 
-juce::Result readProject (const juce::String& text, Engine& engine, ChannelList& list)
+juce::Result readProject (const juce::String& text, Engine& engine, ChannelList& list, const PluginMaker& makePlugin)
 {
     Contents contents;
 
@@ -260,6 +286,17 @@ juce::Result readProject (const juce::String& text, Engine& engine, ChannelList&
 
         for (size_t i = 0; i < channel.effects.size(); ++i)
             engine.setEffect (channel.strip.slot, mixerEffects[i], channel.effects[i]);
+    }
+
+    for (const auto& channel : contents.channels)
+    {
+        if (channel.strip.plugin.isEmpty() || makePlugin == nullptr)
+            continue;
+
+        juce::String reason;
+
+        if (auto instrument = makePlugin (channel.strip.plugin, channel.strip.pluginState, reason))
+            engine.setInstrument (channel.strip.slot, std::move (instrument));
     }
 
     engine.setMasterVolume (contents.master);
@@ -321,7 +358,7 @@ juce::Result ProjectSession::open (const juce::File& file)
     if (! file.existsAsFile() || file.getSize() > biggestProject)
         return juce::Result::fail (utf8 ("Nie udało się otworzyć: ") + file.getFullPathName());
 
-    if (const auto result = readProject (file.loadFileAsString(), engine, channels); result.failed())
+    if (const auto result = readProject (file.loadFileAsString(), engine, channels, makePlugin); result.failed())
         return result;
 
     current = file;

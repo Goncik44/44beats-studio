@@ -2,6 +2,7 @@
 #include "model/Project.h"
 #include "model/ProjectActions.h"
 #include "model/WavExport.h"
+#include "FakeInstrument.h"
 
 namespace
 {
@@ -156,13 +157,16 @@ struct ProjectTests : juce::UnitTest
                                       broken ("\"filter\": 1.0", "\"filter\": 3.0"),
                                       broken ("\"drive\": false", "\"drive\": 7"),
                                       broken ("\"limiter\": true", "\"limiter\": null"),
-                                      broken ("\"master\"", "\"glowny\"") })
+                                      broken ("\"master\"", "\"glowny\""),
+                                      broken ("\"plugin\": \"\"", "\"plugin\": 5"),
+                                      broken ("\"plugin\": \"\"", "\"plugin\": \"and a sound too\""),
+                                      broken ("\"state\": \"\"", "\"state\": null") })
             {
                 expect (readProject (text, other, otherChannels).failed());
                 expectEquals (writeProject (other, otherChannels), before);
             }
 
-            const auto newer = readProject (broken ("\"version\": 2", "\"version\": 3"), other, otherChannels);
+            const auto newer = readProject (broken ("\"version\": 3", "\"version\": 4"), other, otherChannels);
             expect (newer.failed() && newer.getErrorMessage().contains ("nowsz"));
             expectEquals (writeProject (other, otherChannels), before);
         }
@@ -730,3 +734,182 @@ struct MixerProjectTests : juce::UnitTest
 };
 
 static MixerProjectTests mixerProjectTests;
+
+//==============================================================================
+struct PluginProjectTests : juce::UnitTest
+{
+    PluginProjectTests() : juce::UnitTest ("Plugins in projects") {}
+
+    std::vector<std::shared_ptr<FakeInstrument>> made;
+    bool pluginsMissing = false;
+
+    PluginMaker maker()
+    {
+        return [this] (const juce::String&, const juce::MemoryBlock& state, juce::String& error) -> std::shared_ptr<Instrument>
+        {
+            if (pluginsMissing)
+            {
+                error = "gone";
+                return nullptr;
+            }
+
+            made.push_back (std::make_shared<FakeInstrument>());
+            made.back()->state = state;
+            return made.back();
+        };
+    }
+
+    void runTest() override
+    {
+        const auto folder = juce::File::createTempFile ("plugin-projects");
+        expect (folder.createDirectory().wasOk());
+        const auto file = folder.getChildFile ("p.44beats");
+
+        beginTest ("a plugin and its settings are saved and come back");
+        {
+            Engine engine;
+            ChannelList channels (engine);
+            ProjectSession session (engine, channels);
+            session.startNew();
+            auto synth = std::make_shared<FakeInstrument>();
+            channels.setPlugin (4, synth, "description-A", "Synth");
+            const int added = channels.add();
+            channels.setPlugin (added, std::make_shared<FakeInstrument>(), "description-B", "Synth B");
+            expectEquals (channels[4].name, juce::String ("Melodia"));
+            expectEquals (channels[added].name, juce::String ("Synth B"));
+            expect (engine.getInstrument (channels[4].slot) == synth);
+            session.markSaved();
+
+            synth->state = juce::MemoryBlock ("changed", 7);
+            expect (session.isDirty());
+            expect (session.save (file).wasOk() && ! session.isDirty());
+
+            Engine other;
+            ChannelList otherChannels (other);
+            ProjectSession again (other, otherChannels);
+            again.makePlugin = maker();
+            made.clear();
+            expect (again.open (file).wasOk());
+            expectEquals ((int) made.size(), 2);
+            expect (! again.isDirty());
+            expectEquals (otherChannels[4].plugin, juce::String ("description-A"));
+            const auto opened = std::dynamic_pointer_cast<FakeInstrument> (other.getInstrument (otherChannels[4].slot));
+            expect (opened != nullptr && opened->state == juce::MemoryBlock ("changed", 7));
+
+            again.startNew();
+            expect (other.getInstrument (4) == nullptr && otherChannels[4].plugin.isEmpty());
+        }
+
+        beginTest ("a plugin that is not on this computer keeps its settings");
+        {
+            Engine engine;
+            ChannelList channels (engine);
+            ProjectSession session (engine, channels);
+            session.makePlugin = maker();
+            pluginsMissing = true;
+            expect (session.open (file).wasOk());
+            expect (engine.getInstrument (channels[4].slot) == nullptr);
+            expectEquals (channels[4].plugin, juce::String ("description-A"));
+            expect (! session.isDirty());
+            expect (session.save (file).wasOk());
+
+            pluginsMissing = false;
+            Engine other;
+            ChannelList otherChannels (other);
+            made.clear();
+            expect (readProject (file.loadFileAsString(), other, otherChannels, maker()).wasOk());
+            expect (! made.empty() && made.front()->state == juce::MemoryBlock ("changed", 7));
+        }
+
+        beginTest ("a sound put on a plugin channel replaces the plugin");
+        {
+            Engine engine;
+            ChannelList channels (engine);
+            channels.setPlugin (4, std::make_shared<FakeInstrument>(), "description-A", "Synth");
+            channels.setSound (4, folder.getChildFile ("x.wav"));
+            expect (channels[4].plugin.isEmpty() && channels[4].pluginState.getSize() == 0);
+            channels.setPlugin (4, std::make_shared<FakeInstrument>(), "description-A", "Synth");
+            expect (channels[4].sound == juce::File());
+        }
+
+        beginTest ("a project from before plugins opens without any");
+        {
+            const juce::String old = R"({ "app": "44beats studio", "version": 2, "tempo": 100.0,
+                "master": { "volume": 1.0, "limiter": true },
+                "channels": [ { "slot": 0, "name": "Kick", "colour": "ffff8f5e", "defaultVolume": 80,
+                                "namedBySound": false, "sound": "", "volume": 0.5, "muted": false, "cuts": false,
+                                "filter": 1.0, "drive": false, "reverb": false, "echo": false, "sidechain": false } ],
+                "notes": [], "clips": [] })";
+            Engine engine;
+            ChannelList channels (engine);
+            made.clear();
+            expect (readProject (old, engine, channels, maker()).wasOk());
+            expect (channels[0].plugin.isEmpty() && made.empty());
+        }
+
+        const auto load = [] (const juce::File& wav)
+        {
+            juce::AudioFormatManager formats;
+            formats.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (wav));
+            juce::AudioBuffer<float> audio;
+
+            if (reader != nullptr)
+            {
+                audio.setSize (2, (int) reader->lengthInSamples);
+                reader->read (&audio, 0, (int) reader->lengthInSamples, 0, true, true);
+            }
+
+            return audio;
+        };
+
+        beginTest ("the export plays a second copy of the plugin, from the first sample");
+        {
+            Engine engine;
+            ChannelList channels (engine);
+            auto live = std::make_shared<FakeInstrument>();
+            live->state = juce::MemoryBlock ("mine", 4);
+            channels.setPlugin (4, live, "description-A", "Synth");
+            engine.setStep (0, channels[4].slot, 0, true);
+            engine.setBpm (120);
+            const auto wav = folder.getChildFile ("synth.wav");
+            made.clear();
+            expect (exportWav (engine, channels, wav, maker()).wasOk());
+            expectEquals ((int) made.size(), 1);
+
+            if (made.size() == 1)
+            {
+                expect (made[0]->state == juce::MemoryBlock ("mine", 4));
+                expect (made[0]->events.size() == 8);                  // the pattern four times
+            }
+
+            expect (live->events.empty() && live->time == 0 && engine.getInstrument (channels[4].slot) == live);
+            const auto audio = load (wav);
+            expect (audio.getNumSamples() > 4 * 88200);
+            expectWithinAbsoluteError (audio.getSample (0, 0), 0.0275f, 0.0005f);       // Melodia plays at 55%
+        }
+
+        beginTest ("an export that cannot load the plugin says so and writes nothing");
+        {
+            Engine engine;
+            ChannelList channels (engine);
+            channels.setPlugin (4, std::make_shared<FakeInstrument>(), "description-A", "Synth");
+            engine.setStep (0, channels[4].slot, 0, true);
+            const auto wav = folder.getChildFile ("no.wav");
+            pluginsMissing = true;
+
+            for (const auto& plugins : { maker(), PluginMaker() })
+            {
+                const auto result = exportWav (engine, channels, wav, plugins);
+                expect (result.failed() && result.getErrorMessage().contains ("Melodia"), result.getErrorMessage());
+                expect (! wav.exists());
+            }
+
+            pluginsMissing = false;
+        }
+
+        folder.deleteRecursively();
+    }
+};
+
+static PluginProjectTests pluginProjectTests;

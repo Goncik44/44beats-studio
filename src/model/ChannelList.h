@@ -12,6 +12,8 @@ struct ChannelStrip
     int defaultVolume = 70;        // percent
     bool namedBySound = false;     // added by the user: takes its sound's name
     juce::File sound;
+    juce::String plugin;           // what a plugin channel needs to load it again; empty for a sound
+    juce::MemoryBlock pluginState; // its stored settings, used while it is not loaded
 };
 
 /** The channels in the order they are shown. Adding and removing keeps the engine in step. */
@@ -27,6 +29,7 @@ public:
     int add();                                          // index of the new channel, -1 when full
     bool remove (int index);                            // false for the only channel left
     void setSound (int index, const juce::File&);
+    void setPlugin (int index, std::shared_ptr<Instrument>, const juce::String& description, const juce::String& name);
     void reset();                                       // back to the five starting channels
     void replace (std::vector<ChannelStrip>);           // an opened project's channels, all empty
     int indexOfSlot (int slot) const;                   // -1 when no channel uses it

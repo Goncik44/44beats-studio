@@ -76,6 +76,23 @@ bool ChannelList::remove (int index)
     return true;
 }
 
+void ChannelList::setPlugin (int index, std::shared_ptr<Instrument> instrument,
+                             const juce::String& description, const juce::String& name)
+{
+    if (index < 0 || index >= size())
+        return;
+
+    auto& strip = all[(size_t) index];
+    strip.sound = juce::File();
+    strip.plugin = description;
+    strip.pluginState.reset();
+
+    if (strip.namedBySound)
+        strip.name = name;
+
+    engine.setInstrument (strip.slot, std::move (instrument));
+}
+
 void ChannelList::setSound (int index, const juce::File& file)
 {
     if (index < 0 || index >= size())
@@ -83,6 +100,8 @@ void ChannelList::setSound (int index, const juce::File& file)
 
     auto& strip = all[(size_t) index];
     strip.sound = file;
+    strip.plugin.clear();                        // a channel is one or the other
+    strip.pluginState.reset();
 
     if (strip.namedBySound)
         strip.name = file.getFileNameWithoutExtension();
