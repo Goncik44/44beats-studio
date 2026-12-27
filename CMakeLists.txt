@@ -57,6 +57,7 @@ set(UI_SOURCES
     src/ui/MainView.cpp
     src/ui/MixerView.cpp
     src/ui/PianoRollView.cpp
+    src/ui/PluginWindows.cpp
     src/ui/PlaylistView.cpp
     src/ui/RackView.cpp)
 target_sources(Studio PRIVATE src/Main.cpp ${UI_SOURCES} ${ENGINE_SOURCES})

@@ -1,6 +1,9 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "engine/Engine.h"
 #include "plugins/Plugins.h"
+#include "ui/PluginWindows.h"
+#include "model/WavExport.h"
+#include "FakeInstrument.h"
 
 struct PluginTests : juce::UnitTest
 {
@@ -177,8 +180,157 @@ struct PluginTests : juce::UnitTest
             }
         }
 
+        // The stage's "done when": Surge XT plays from the piano roll and remembers its sound.
+        if (const auto path = juce::SystemStats::getEnvironmentVariable ("SURGE_XT", {}); path.isNotEmpty())
+        {
+            beginTest ("Surge XT in a project: piano roll, save, open, export");
+            const PluginMaker maker = [&host] (const juce::String& d, const juce::MemoryBlock& s, juce::String& e)
+            {
+                return std::shared_ptr<Instrument> (host.restore (d, s, e));
+            };
+            const std::shared_ptr<PluginInstrument> surge = host.load (juce::File (path), error);
+            expect (surge != nullptr, error);
+
+            if (surge != nullptr)
+            {
+                Engine engine;
+                ChannelList channels (engine);
+                ProjectSession session (engine, channels);
+                session.makePlugin = maker;
+                engine.prepare (rate, block);
+                channels.setPlugin (4, surge, surge->description(), surge->name());
+                engine.setNote (0, channels[4].slot, 0, 0, { 4 });
+                engine.setNote (0, channels[4].slot, 8, 7, { 4 });
+
+                const auto run = [] (Engine& e, int samples)
+                {
+                    juce::AudioBuffer<float> out (2, samples);
+                    e.process (out);
+                    return out.getMagnitude (0, samples);
+                };
+
+                // Turn some of its knobs, as its window would.
+                const auto& knobs = surge->instance().getParameters();
+                run (engine, 4096);
+                for (int i = 0; i < juce::jmin (12, knobs.size()); ++i)
+                    knobs[i]->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, knobs[i]->getValue() * 0.8f + 0.05f));
+                engine.setPlaying (true);
+                expect (run (engine, 88200) > 0.005f, "silent from the piano roll");
+                engine.setPlaying (false);
+                run (engine, 44100);
+
+                const auto state = surge->getState();
+                const auto file = folder.getChildFile ("surge.44beats");
+                expect (session.save (file).wasOk() && ! session.isDirty());
+
+                Engine other;
+                ChannelList otherChannels (other);
+                ProjectSession again (other, otherChannels);
+                again.makePlugin = maker;
+                other.prepare (rate, block);
+                expect (again.open (file).wasOk());
+                const auto opened = std::dynamic_pointer_cast<PluginInstrument> (other.getInstrument (otherChannels[4].slot));
+                expect (opened != nullptr);
+
+                if (opened != nullptr)
+                {
+                    expect (opened->getState() == state, "the sound it remembers differs");
+                    other.setPlaying (true);
+                    expect (run (other, 88200) > 0.005f);
+                    other.setPlaying (false);
+                    run (other, 44100);
+                    expect (! again.isDirty(), "marked as changed with nothing changed");
+
+                    const auto wav = folder.getChildFile ("surge.wav");
+                    expect (exportWav (other, otherChannels, wav, maker).wasOk());
+                    expect (wav.getSize() > 4 * 44100 * 6);
+                }
+            }
+        }
+
         folder.deleteRecursively();
     }
 };
 
 static PluginTests pluginTests;
+
+//==============================================================================
+struct PluginWindowTests : juce::UnitTest
+{
+    PluginWindowTests() : juce::UnitTest ("Plugin windows") {}
+
+    struct Count
+    {
+        int made = 0, gone = 0, pluginGoneFirst = 0;
+    };
+
+    struct Editor : juce::Component
+    {
+        Editor (Count& c, std::weak_ptr<bool> p) : count (c), plugin (std::move (p))  { setSize (300, 200); ++count.made; }
+        ~Editor() override
+        {
+            ++count.gone;
+            count.pluginGoneFirst += plugin.expired() ? 1 : 0;
+        }
+
+        Count& count;
+        std::weak_ptr<bool> plugin;
+    };
+
+    struct WithWindow : FakeInstrument
+    {
+        explicit WithWindow (Count& c) : count (c) {}
+        juce::Component* createEditor() override    { return new Editor (count, alive); }
+
+        Count& count;
+        std::shared_ptr<bool> alive = std::make_shared<bool> (true);
+    };
+
+    void runTest() override
+    {
+        Count count;
+        Engine engine;
+        PluginWindows windows (engine, false);
+
+        beginTest ("one window for a channel's plugin, however often it is asked for");
+        {
+            expect (! windows.open (4, "x"));
+            engine.setInstrument (4, std::make_shared<FakeInstrument>());
+            expect (! windows.open (4, "no window of its own"));
+            engine.setInstrument (4, std::make_shared<WithWindow> (count));
+            expect (windows.open (4, "Synth"));
+            expect (windows.open (4, "Synth"));
+            expectEquals (windows.count(), 1);
+            expectEquals (count.made, 1);
+        }
+
+        beginTest ("the window closes when its plugin leaves the channel, the window before the plugin");
+        {
+            windows.sync();
+            expectEquals (windows.count(), 1);
+            engine.clearChannel (4);
+            windows.sync();
+            expectEquals (windows.count(), 0);
+            expectEquals (count.gone, 1);
+            expectEquals (count.pluginGoneFirst, 0);
+        }
+
+        beginTest ("closing them all, and a replaced plugin gets a window of its own");
+        {
+            engine.setInstrument (4, std::make_shared<WithWindow> (count));
+            engine.setInstrument (5, std::make_shared<WithWindow> (count));
+            expect (windows.open (4, "A") && windows.open (5, "B"));
+            engine.setInstrument (4, std::make_shared<WithWindow> (count));
+            expect (windows.open (4, "C"));
+            expectEquals (windows.count(), 2);
+            expectEquals (count.made, 4);
+            expectEquals (count.gone, 2);
+            windows.closeAll();
+            expectEquals (windows.count(), 0);
+            expectEquals (count.gone, 4);
+            expectEquals (count.pluginGoneFirst, 0);
+        }
+    }
+};
+
+static PluginWindowTests pluginWindowTests;

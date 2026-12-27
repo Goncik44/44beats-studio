@@ -44,6 +44,26 @@ struct SnapshotTool : juce::UnitTest
             picture ("mixer", 1280, 800);
             picture ("mixer", 960, 600);
 
+            // A plugin channel, with the test synth; its window is not opened.
+            view.keyPressed (juce::KeyPress (juce::KeyPress::F5Key));
+            const juce::File synth (juce::String::fromUTF8 (TEST_SYNTH_PATH));
+            juce::String error;
+
+            // Checked first: a failure inside the view would put a message box on the screen.
+            if (PluginHost().load (synth, error) != nullptr)
+            {
+                view.putPlugin (synth);
+                expect (view.hasUnsavedChanges());
+                picture ("plugin", 1280, 800);
+                picture ("plugin", 960, 600);
+            }
+            else
+            {
+                expect (false, error);
+            }
+
+            view.showDemoBeat();                                  // saved again, so New asks nothing
+
             // Only without unsaved changes, so no question can appear on the screen.
             if (! view.hasUnsavedChanges())
             {

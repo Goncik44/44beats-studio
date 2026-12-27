@@ -28,6 +28,19 @@ namespace
         return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("44beats studio");
     }
 
+    juce::File pluginFolderList()
+    {
+        return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+                   .getChildFile ("44beats studio")
+                   .getChildFile ("plugin-folders.txt");
+    }
+
+    juce::String pluginName (const ChannelStrip& strip)
+    {
+        const auto xml = juce::parseXML (strip.plugin);
+        return xml != nullptr ? xml->getStringAttribute ("name") : utf8 ("wtyczka");
+    }
+
     juce::File browserSettings()
     {
         return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
@@ -89,7 +102,18 @@ MainView::MainView() : browserModel (browserSettings())
     }
 
     loadButton.setButtonText (utf8 ("Wczytaj dźwięk"));
-    loadButton.onClick = [this] { chooseSample(); };
+    loadButton.onClick = [this]
+    {
+        if (engine.getInstrument (channels[rack.selectedChannel()].slot) != nullptr)
+            openPluginWindow();
+        else
+            chooseSample();
+    };
+    pluginButton.onClick = [this] { grabKeyboardFocus(); showPluginMenu(); };
+    session.makePlugin = [this] (const juce::String& description, const juce::MemoryBlock& state, juce::String& error)
+    {
+        return std::shared_ptr<Instrument> (pluginHost.restore (description, state, error));
+    };
 
     rackTitle.setFont (juce::FontOptions (15.0f, juce::Font::bold));
     soundName.setColour (juce::Label::textColourId, colours::muted);
@@ -133,7 +157,14 @@ MainView::MainView() : browserModel (browserSettings())
     rack.onRemoveChannel = [this] (int index) { removeChannel (index); };
 
     browser.onPreview = [this] (const juce::File& file) { loader.request (previewTarget, file); };
-    browser.onChoose = [this] (const juce::File& file) { load (rack.selectedChannel(), file, true); };
+    browser.onChoose = [this] (const juce::File& file)
+    {
+        // A double click must not throw a plugin and its settings away.
+        if (engine.getInstrument (channels[rack.selectedChannel()].slot) != nullptr)
+            showMessage (utf8 ("Na tym kanale jest wtyczka. Wybierz inny kanał (albo przeciągnij dźwięk na ten, żeby ją zastąpić)."));
+        else
+            load (rack.selectedChannel(), file, true);
+    };
     browser.onStopPreview = [this] { engine.stopPreview(); };
     browser.onAddFolder = [this] { chooseFolder(); };
     browser.onFoldersChanged = [this] { scanFolders(); };
@@ -145,7 +176,7 @@ MainView::MainView() : browserModel (browserSettings())
     };
 
     // Nothing here takes the keyboard, so Space always means Play/Stop.
-    juce::Array<juce::Component*> controls { &fileButton, &playButton, &patButton, &songButton, &mixerButton, &tempo, &loadButton };
+    juce::Array<juce::Component*> controls { &fileButton, &playButton, &patButton, &songButton, &mixerButton, &tempo, &loadButton, &pluginButton };
 
     for (auto& button : patternButtons)
         controls.add (&button);
@@ -262,8 +293,10 @@ void MainView::resized()
 
     auto panel = rackArea.reduced (margin, 0);
     auto header = panel.removeFromTop (headerHeight).reduced (0, 6);
-    rackTitle.setBounds (header.removeFromLeft (220));
-    loadButton.setBounds (header.removeFromRight (150));
+    rackTitle.setBounds (header.removeFromLeft (200));
+    loadButton.setBounds (header.removeFromRight (132));
+    header.removeFromRight (8);
+    pluginButton.setBounds (header.removeFromRight (104));
     header.removeFromRight (12);
     soundName.setBounds (header);
     soundName.setJustificationType (juce::Justification::centredRight);
@@ -448,6 +481,7 @@ void MainView::collectResults()
         else if (const int index = channels.indexOfSlot (item.target); index >= 0)
         {
             engine.setSample (item.target, std::move (item.sample));
+            pluginWindows.sync();                          // the sound may have replaced a plugin
             const auto nameBefore = channels[index].name;
             channels.setSound (index, item.file);
             showChannel();
@@ -522,6 +556,8 @@ void MainView::timerCallback()
     if (--titleWait <= 0)
         showTitle();
 
+    pluginWindows.sync();
+
     if (mixer.isVisible())
         mixer.sync();                       // the rack's knobs move the same settings
 
@@ -539,7 +575,7 @@ void MainView::togglePlay()
         bool anySound = false;
 
         for (const auto& strip : channels.strips())
-            anySound = anySound || engine.hasSample (strip.slot);
+            anySound = anySound || engine.hasSound (strip.slot);
 
         if (! anySound)
         {
@@ -684,7 +720,7 @@ void MainView::exportTo (juce::File file)
         file = file.getSiblingFile (file.getFileName() + ".wav");
 
     juce::MouseCursor::showWaitCursor();
-    const auto result = exportWav (engine, channels, file);
+    const auto result = exportWav (engine, channels, file, session.makePlugin);
     juce::MouseCursor::hideWaitCursor();
 
     if (result.failed())
@@ -708,11 +744,14 @@ void MainView::giveDefaultKit()
 
 void MainView::loadProjectSounds()
 {
-    juce::StringArray missing;
+    juce::StringArray missing, plugins;
 
     for (int i = 0; i < channels.size(); ++i)
     {
         const auto file = channels[i].sound;
+
+        if (channels[i].plugin.isNotEmpty() && engine.getInstrument (channels[i].slot) == nullptr)
+            plugins.add (pluginName (channels[i]));
 
         if (file == juce::File())
             continue;
@@ -723,9 +762,18 @@ void MainView::loadProjectSounds()
             missing.add (file.getFileName());
     }
 
+    juce::StringArray notes;
+
     if (! missing.isEmpty())
-        showMessage (utf8 ("Brakuje plików dźwięków: ") + missing.joinIntoString (", ")
-                     + utf8 (". Wczytaj dźwięk na te kanały jeszcze raz."));
+        notes.add (utf8 ("Brakuje plików dźwięków: ") + missing.joinIntoString (", ")
+                   + utf8 (". Wczytaj dźwięk na te kanały jeszcze raz."));
+
+    if (! plugins.isEmpty())
+        notes.add (utf8 ("Nie udało się wczytać wtyczek: ") + plugins.joinIntoString (", ")
+                   + utf8 (". Ich ustawienia zostają w projekcie."));
+
+    if (! notes.isEmpty())
+        showMessage (notes.joinIntoString (" "));
 }
 
 void MainView::projectReplaced()
@@ -760,6 +808,7 @@ void MainView::projectReplaced()
     choosePattern (engine.getPattern());
     showMode();
     mixer.rebuild();
+    pluginWindows.sync();
     showPlaylist();
     playlist.showStart();
     showChannel();
@@ -769,6 +818,11 @@ void MainView::projectReplaced()
 void MainView::showTitle()
 {
     titleWait = 15;                                // about twice a second
+
+    // Reading a plugin's settings takes a moment, so with plugins look less often.
+    for (const auto& strip : channels.strips())
+        if (strip.plugin.isNotEmpty())
+            titleWait = 60;
 
     if (auto* window = findParentComponentOfClass<juce::DocumentWindow>())
     {
@@ -863,6 +917,139 @@ void MainView::chooseSample()
                           });
 }
 
+juce::Array<juce::File> MainView::pluginFolders() const
+{
+    auto folders = PluginHost::systemFolders();
+
+    // Next to the drum packs there may be a portable Surge XT.
+    folders.add (drumPacks().getSiblingFile ("surge"));
+
+    juce::StringArray added;
+    pluginFolderList().readLines (added);
+
+    for (const auto& line : added)
+        if (juce::File::isAbsolutePath (line))
+            folders.addIfNotAlreadyThere (juce::File (line));
+
+    return folders;
+}
+
+void MainView::showPluginMenu()
+{
+    const auto found = PluginHost::find (pluginFolders());
+    juce::PopupMenu menu;
+
+    for (int i = 0; i < found.size(); ++i)
+        menu.addItem (i + 1, found[i].getFileNameWithoutExtension());
+
+    if (found.isEmpty())
+        menu.addItem (1, utf8 ("Nie znaleziono wtyczek VST3"), false);
+
+    constexpr int addFolder = 100000;
+    menu.addSeparator();
+    menu.addItem (addFolder, utf8 ("Dodaj folder z wtyczkami..."));
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (pluginButton),
+                        [safe = juce::Component::SafePointer<MainView> (this), found] (int chosen)
+                        {
+                            if (safe == nullptr || chosen <= 0)
+                                return;
+
+                            if (chosen == addFolder)
+                            {
+                                safe->choosePluginFolder();
+                            }
+                            else if (chosen <= found.size())
+                            {
+                                safe->putPlugin (found[chosen - 1]);
+                                safe->openPluginWindow();
+                            }
+                        });
+}
+
+void MainView::choosePluginFolder()
+{
+    chooser = std::make_unique<juce::FileChooser> (utf8 ("Wybierz folder z wtyczkami VST3"), lastFolder);
+
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                          [this] (const juce::FileChooser& finished)
+                          {
+                              const auto folder = finished.getResult();
+
+                              if (folder.isDirectory())
+                              {
+                                  pluginFolderList().getParentDirectory().createDirectory();
+                                  pluginFolderList().appendText (folder.getFullPathName() + "\n");
+                                  showMessage (utf8 ("Dodano folder. Kliknij „Wtyczka...”, żeby wybrać wtyczkę."));
+                              }
+
+                              grabKeyboardFocus();
+                          });
+}
+
+void MainView::putPlugin (const juce::File& file)
+{
+    juce::String error;
+    juce::MouseCursor::showWaitCursor();
+    std::shared_ptr<PluginInstrument> plugin = pluginHost.load (file, error);
+    juce::MouseCursor::hideWaitCursor();
+
+    if (plugin == nullptr)
+    {
+        actions.onProblem (error);
+        return;
+    }
+
+    // Onto the selected channel when there is nothing on it to lose, else onto a new one.
+    int index = rack.selectedChannel();
+    const auto& strip = channels[index];
+
+    if (engine.hasSound (strip.slot) || strip.sound != juce::File() || strip.plugin.isNotEmpty())
+    {
+        index = channels.add();
+
+        if (index < 0)
+        {
+            showMessage (utf8 ("Nie ma już wolnego kanału: usuń któryś i spróbuj jeszcze raz."));
+            return;
+        }
+
+        rack.rebuild();
+    }
+
+    const int slot = channels[index].slot;
+    loader.cancel (slot);
+    playWhenReady[(size_t) slot] = false;
+    channels.setPlugin (index, plugin, plugin->description(), plugin->name());
+
+    rack.select (index);
+    rack.repaint();
+    channelsChanged();
+    rackViewport.setViewPosition (0, juce::jmax (0, index * RackView::rowHeight - rackViewport.getHeight() / 2));
+
+    if (pianoRoll.isVisible())
+        openRoll();
+
+    showMessage ((channels[index].name == plugin->name()
+                      ? utf8 ("Dodano kanał z wtyczką ") + plugin->name()
+                      : plugin->name() + utf8 (" jest na kanale ") + channels[index].name)
+                 + utf8 (". Kliknij nazwę kanału i wstaw nuty w piano rollu."));
+}
+
+bool MainView::openPluginWindow()
+{
+    const auto& strip = channels[rack.selectedChannel()];
+
+    if (engine.getInstrument (strip.slot) == nullptr)
+        return false;
+
+    if (pluginWindows.open (strip.slot, pluginName (strip) + " - " + strip.name, getTopLevelComponent()))
+        return true;
+
+    showMessage (utf8 ("Ta wtyczka nie ma własnego okna."));
+    return false;
+}
+
 void MainView::load (int index, const juce::File& file, bool playIt)
 {
     if (index < 0 || index >= channels.size())
@@ -923,6 +1110,7 @@ void MainView::removeChannel (int index)
 void MainView::channelsChanged()
 {
     mixer.rebuild();
+    pluginWindows.sync();
     resized();
     repaint();
     showChannel();
@@ -937,9 +1125,16 @@ void MainView::showChannel()
 {
     const auto& strip = channels[rack.selectedChannel()];
 
-    soundName.setText (strip.name + ": " + (strip.sound == juce::File() ? utf8 ("brak dźwięku")
-                                                                         : strip.sound.getFileName()),
+    const bool loaded = engine.getInstrument (strip.slot) != nullptr;
+    const auto what = strip.plugin.isNotEmpty() ? (loaded ? pluginName (strip) + utf8 (" (wtyczka)")
+                                                          : utf8 ("brak wtyczki ") + pluginName (strip))
+                      : strip.sound == juce::File() ? utf8 ("brak dźwięku")
+                                                    : strip.sound.getFileName();
+
+    soundName.setText (strip.name == pluginName (strip) && loaded ? strip.name + utf8 (" (wtyczka)")
+                                                                   : strip.name + ": " + what,
                        juce::dontSendNotification);
+    loadButton.setButtonText (loaded ? utf8 ("Okno wtyczki") : utf8 ("Wczytaj dźwięk"));
 }
 
 void MainView::showMessage (const juce::String& text)

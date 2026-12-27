@@ -800,6 +800,21 @@ struct PluginProjectTests : juce::UnitTest
             expect (other.getInstrument (4) == nullptr && otherChannels[4].plugin.isEmpty());
         }
 
+        beginTest ("a plugin just loaded has already heard the project's tempo");
+        {
+            Engine engine;
+            ChannelList channels (engine);
+            made.clear();
+            expect (readProject (file.loadFileAsString().replace ("\"tempo\": 140.0", "\"tempo\": 93.0"),
+                                 engine, channels, maker()).wasOk());
+            expectEquals (engine.getBpm(), 93.0);
+
+            for (const auto& plugin : made)                     // some keep the tempo with their settings
+                expect (plugin->time > 0 && plugin->transport.bpm == 93.0 && plugin->events.empty());
+
+            expectEquals ((int) made.size(), 2);
+        }
+
         beginTest ("a plugin that is not on this computer keeps its settings");
         {
             Engine engine;

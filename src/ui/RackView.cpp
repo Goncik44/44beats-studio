@@ -56,7 +56,7 @@ public:
         g.setColour (juce::Colour (strip.colour));
         g.fillRoundedRectangle (area.withWidth (4.0f), 2.0f);
 
-        g.setColour (owner.engine.hasSample (strip.slot) ? colours::text : colours::muted);
+        g.setColour (owner.engine.hasSound (strip.slot) ? colours::text : colours::muted);
         g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
         g.drawText (strip.name, getLocalBounds().withTrimmedLeft (12).withTrimmedRight (4),
                     juce::Justification::centredLeft);
@@ -167,7 +167,7 @@ void RackView::paintAt (juce::Point<int> point, bool erase)
 
             if (! erase)
             {
-                if (! engine.hasSample (slot))
+                if (! engine.hasSound (slot))
                 {
                     if (onSilentChannel != nullptr)
                         onSilentChannel (i);

@@ -296,7 +296,16 @@ juce::Result readProject (const juce::String& text, Engine& engine, ChannelList&
         juce::String reason;
 
         if (auto instrument = makePlugin (channel.strip.plugin, channel.strip.pluginState, reason))
+        {
+            // One silent block, so it knows the tempo: some plugins keep that with their settings,
+            // and the project must not look changed the moment it is opened.
+            juce::AudioBuffer<float> silent (2, 512);
+            juce::MidiBuffer noNotes;
+            instrument->prepare (44100.0, 512);
+            instrument->process (silent, noNotes, { contents.tempo, false, 0.0 });
+
             engine.setInstrument (channel.strip.slot, std::move (instrument));
+        }
     }
 
     engine.setMasterVolume (contents.master);

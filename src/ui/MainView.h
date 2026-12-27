@@ -7,10 +7,12 @@
 #include "engine/DeviceKeeper.h"
 #include "engine/Engine.h"
 #include "model/ProjectActions.h"
+#include "plugins/Plugins.h"
 #include "BrowserView.h"
 #include "MixerView.h"
 #include "PianoRollView.h"
 #include "PlaylistView.h"
+#include "PluginWindows.h"
 #include "RackView.h"
 #include "StatusLine.h"
 
@@ -48,6 +50,7 @@ public:
 
     void showDemoBeat();                                   // a simple beat in P1, for pictures of the window
     void waitForBackgroundWork();                          // for those pictures: sounds and list in place
+    void putPlugin (const juce::File&);                    // on the selected channel if empty, else a new one
 
 private:
     struct EngineSource : juce::AudioSource
@@ -74,6 +77,10 @@ private:
     void togglePlay();
     void choosePattern (int pattern);
     void chooseSample();
+    void showPluginMenu();
+    void choosePluginFolder();
+    juce::Array<juce::File> pluginFolders() const;
+    bool openPluginWindow();                               // of the selected channel
     void load (int index, const juce::File&, bool playWhenReady);   // index in the channel list
     void dropSound (int index, const juce::File&);         // index past the end: a new channel
     void addChannel();
@@ -101,6 +108,7 @@ private:
     void showMessage (const juce::String&);
     void refreshMessage();
 
+    PluginHost pluginHost;                                 // outlives the engine, which holds the plugins
     Engine engine;
     EngineSource source { engine };
     juce::AudioDeviceManager devices;
@@ -114,13 +122,14 @@ private:
     juce::Label position;
     std::array<PatternButton, Engine::numPatterns> patternButtons;
     juce::Label rackTitle, soundName, message;
-    juce::TextButton loadButton;
+    juce::TextButton loadButton, pluginButton { "Wtyczka..." };
     ChannelList channels { engine };
     RackView rack { engine, channels };
     juce::Viewport rackViewport;
     PianoRollView pianoRoll { engine };
     PlaylistView playlist { engine };
     MixerView mixer { engine, channels };
+    PluginWindows pluginWindows { engine };
     ProjectSession session { engine, channels };
     ProjectActions actions { session, projectDialogs() };
     juce::Rectangle<int> rackArea;                         // the panel behind the rack
