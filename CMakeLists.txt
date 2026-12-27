@@ -7,6 +7,9 @@ if(MSVC)
     add_compile_options(/utf-8)
 endif()
 
+# The C++ runtime goes inside the program, so it starts on a computer with nothing extra installed.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 include(FetchContent)
 FetchContent_Declare(JUCE
     GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
