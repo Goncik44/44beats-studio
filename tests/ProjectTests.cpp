@@ -1,6 +1,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "model/Project.h"
 #include "model/ProjectActions.h"
+#include "model/WavExport.h"
 
 namespace
 {
@@ -151,13 +152,17 @@ struct ProjectTests : juce::UnitTest
                                       broken ("\"channels\"", "\"kanaly\""),
                                       broken ("\"notes\": [", "\"notes\": [[9, 0, 0, 0, 0, 0], "),
                                       broken ("\"notes\": [", "\"notes\": [[0, 0, 0], "),
-                                      broken ("\"clips\": [", "\"clips\": [[0, 500, 0], ") })
+                                      broken ("\"clips\": [", "\"clips\": [[0, 500, 0], "),
+                                      broken ("\"filter\": 1.0", "\"filter\": 3.0"),
+                                      broken ("\"drive\": false", "\"drive\": 7"),
+                                      broken ("\"limiter\": true", "\"limiter\": null"),
+                                      broken ("\"master\"", "\"glowny\"") })
             {
                 expect (readProject (text, other, otherChannels).failed());
                 expectEquals (writeProject (other, otherChannels), before);
             }
 
-            const auto newer = readProject (broken ("\"version\": 1", "\"version\": 2"), other, otherChannels);
+            const auto newer = readProject (broken ("\"version\": 2", "\"version\": 3"), other, otherChannels);
             expect (newer.failed() && newer.getErrorMessage().contains ("nowsz"));
             expectEquals (writeProject (other, otherChannels), before);
         }
@@ -442,3 +447,240 @@ struct ProjectActionsTests : juce::UnitTest
 };
 
 static ProjectActionsTests projectActionsTests;
+
+struct MixerProjectTests : juce::UnitTest
+{
+    MixerProjectTests() : juce::UnitTest ("Mixer in projects") {}
+
+    static constexpr Effect effects[] = { Effect::drive, Effect::reverb, Effect::echo, Effect::sidechain };
+
+    void runTest() override
+    {
+        const auto folder = juce::File::createTempFile ("mixer");
+        expect (folder.createDirectory().wasOk());
+
+        beginTest ("every mixer setting is saved, opened and counted as a change");
+        {
+            Engine engine;
+            ChannelList channels (engine);
+            ProjectSession session (engine, channels);
+            session.startNew();
+
+            const auto changes = [&] (auto&& change)
+            {
+                session.markSaved();
+                change();
+                expect (session.isDirty());
+            };
+
+            for (size_t i = 0; i < 4; ++i)
+                changes ([&] { engine.setEffect ((int) i, effects[i], true); });
+
+            changes ([&] { engine.setFilter (4, 0.25f); });
+            changes ([&] { engine.setMasterVolume (0.6f); });
+            changes ([&] { engine.setLimiter (false); });
+
+            const auto file = folder.getChildFile ("m.44beats");
+            expect (session.save (file).wasOk());
+
+            Engine other;
+            ChannelList otherChannels (other);
+            ProjectSession again (other, otherChannels);
+            other.setEffect (0, Effect::reverb, true);
+            expect (again.open (file).wasOk());
+
+            for (int c = 0; c < 5; ++c)
+                for (const auto effect : effects)
+                    expect (other.hasEffect (c, effect) == engine.hasEffect (c, effect));
+
+            expectEquals (other.getFilter (4), 0.25f);
+            expectEquals (other.getMasterVolume(), 0.6f);
+            expect (! other.getLimiter());
+
+            again.startNew();
+            expectEquals (other.getMasterVolume(), 1.0f);
+            expect (other.getLimiter() && ! other.hasEffect (1, Effect::reverb) && other.getFilter (4) == 1.0f);
+        }
+
+        beginTest ("a project from the previous version opens with the mixer untouched");
+        {
+            const juce::String old = R"({ "app": "44beats studio", "version": 1, "tempo": 100.0,
+                "channels": [ { "slot": 0, "name": "Kick", "colour": "ffff8f5e", "defaultVolume": 80,
+                                "namedBySound": false, "sound": "", "volume": 0.5, "muted": false, "cuts": false } ],
+                "notes": [ [0, 0, 0, 0, 0, 0] ], "clips": [] })";
+
+            Engine engine;
+            ChannelList channels (engine);
+            engine.setEffect (0, Effect::drive, true);
+            engine.setMasterVolume (0.1f);
+            engine.setLimiter (false);
+            expect (readProject (old, engine, channels).wasOk());
+            expect (engine.getStep (0, 0, 0) && ! engine.hasEffect (0, Effect::drive));
+            expectEquals (engine.getFilter (0), 1.0f);
+            expectEquals (engine.getMasterVolume(), 1.0f);
+            expect (engine.getLimiter());
+        }
+
+        beginTest ("the top channel of the rack is the sidechain source");
+        {
+            Engine engine;
+            ChannelList channels (engine);
+            expectEquals (engine.getSidechainSource(), 0);
+            channels.remove (0);
+            expectEquals (engine.getSidechainSource(), channels[0].slot);
+            channels.add();
+            expectEquals (engine.getSidechainSource(), channels[0].slot);
+        }
+
+        // 44.1 kHz at 120 BPM: a bar is 88200 samples.
+        const auto click = folder.getChildFile ("click.wav");
+        {
+            std::unique_ptr<juce::OutputStream> stream = click.createOutputStream();
+            auto writer = juce::WavAudioFormat().createWriterFor (stream, juce::AudioFormatWriterOptions()
+                                                                              .withSampleRate (44100)
+                                                                              .withNumChannels (1)
+                                                                              .withBitsPerSample (32));
+            juce::AudioBuffer<float> data (1, 1);
+            data.setSample (0, 0, 0.8f);
+            writer->writeFromAudioSampleBuffer (data, 0, 1);
+        }
+
+        const auto load = [] (const juce::File& file)
+        {
+            juce::AudioFormatManager formats;
+            formats.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+            juce::AudioBuffer<float> audio;
+
+            if (reader != nullptr)
+            {
+                audio.setSize ((int) reader->numChannels, (int) reader->lengthInSamples);
+                reader->read (&audio, 0, (int) reader->lengthInSamples, 0, true, true);
+            }
+
+            return audio;
+        };
+        const auto hits = [] (const juce::AudioBuffer<float>& audio)
+        {
+            int count = 0;
+
+            for (int i = 0; i < audio.getNumSamples(); ++i)
+                if (std::abs (audio.getSample (0, i)) > 0.1f)
+                {
+                    ++count;
+                    i += 1000;                           // one click, however many samples it covers
+                }
+
+            return count;
+        };
+        const auto simple = [&] (Engine& engine, ChannelList& channels)
+        {
+            channels.setSound (0, click);
+            loadSounds (engine, channels);
+            engine.setBpm (120);
+            engine.setVolume (0, 1.0f);
+            engine.setStep (0, 0, 0, true);
+        };
+
+        beginTest ("in pattern mode the file holds the pattern four times and then ends");
+        {
+            Engine engine;
+            ChannelList channels (engine);
+            simple (engine, channels);
+            const auto file = folder.getChildFile ("pat.wav");
+            expect (exportWav (engine, channels, file).wasOk());
+            const auto audio = load (file);
+            expectEquals (audio.getNumChannels(), 2);
+            expectEquals (hits (audio), 4);
+            expect (audio.getNumSamples() >= 4 * 88200 && audio.getNumSamples() < 6 * 88200);
+        }
+
+        beginTest ("in song mode the file holds the song once, with the echo ringing out");
+        {
+            Engine engine;
+            ChannelList channels (engine);
+            simple (engine, channels);
+            engine.setClip (0, 0, 0);
+            engine.setClip (0, 1, 0);
+            engine.setSongMode (true);
+            engine.setEffect (0, Effect::echo, true);
+            const auto file = folder.getChildFile ("song.wav");
+            expect (exportWav (engine, channels, file).wasOk());
+            const auto audio = load (file);
+            expectEquals (hits (audio), 4);                 // two clicks and the first repeat of each
+            expect (audio.getNumSamples() >= 2 * 88200 && audio.getNumSamples() < 2 * 88200 + 4 * 44100);
+            expect (engine.isSongMode() && ! engine.isPlaying() && engine.getStep (0, 0, 0));
+        }
+
+        beginTest ("the file sounds like the program");
+        {
+            const auto low = writeTone (folder.getChildFile ("low.wav"), 110.0);
+            const auto high = writeTone (folder.getChildFile ("high.wav"), 660.0);
+            Engine live;
+            ChannelList channels (live);
+            compose (live, channels, low, high);
+            live.setEffect (0, Effect::drive, true);
+            live.setEffect (0, Effect::echo, true);
+            live.setEffect (channels[1].slot, Effect::sidechain, true);
+            live.setEffect (channels[2].slot, Effect::reverb, true);
+            live.setFilter (channels[4].slot, 0.4f);
+            live.setMasterVolume (0.9f);
+            loadSounds (live, channels);
+
+            const auto file = folder.getChildFile ("same.wav");
+            expect (exportWav (live, channels, file).wasOk());
+            const auto audio = load (file);
+
+            const int bars = juce::roundToInt (2 * 44100 * 240.0 / 93.0);
+            juce::AudioBuffer<float> heard (2, bars + 512);
+            live.prepare (44100, 512);
+            live.setPlaying (true);
+
+            for (int at = 0; at < bars; at += 512)
+            {
+                juce::AudioBuffer<float> part (heard.getArrayOfWritePointers(), 2, at, 512);
+                live.process (part);
+            }
+
+            expect (audio.getNumSamples() >= bars);
+            float difference = 0.0f;
+
+            for (int side = 0; side < 2; ++side)
+                for (int i = 0; i < juce::jmin (bars, audio.getNumSamples()); ++i)
+                    difference = juce::jmax (difference, std::abs (audio.getSample (side, i) - heard.getSample (side, i)));
+
+            expect (heard.getMagnitude (0, 0, bars) > 0.05f);
+            expectLessThan (difference, 0.00001f);
+        }
+
+        beginTest ("nothing to hear: a message and no file");
+        {
+            Engine engine;
+            ChannelList channels (engine);
+            const auto file = folder.getChildFile ("empty.wav");
+            const auto result = exportWav (engine, channels, file);
+            expect (result.failed() && result.getErrorMessage().length() > 5);
+            expect (! file.exists());
+        }
+
+        beginTest ("an export that fails leaves the old file as it was");
+        {
+            Engine engine;
+            ChannelList channels (engine);
+            simple (engine, channels);
+            const auto file = folder.getChildFile ("kept.wav");
+            expect (file.replaceWithText ("the old one"));
+            expect (file.setReadOnly (true));
+            const int filesBefore = folder.getNumberOfChildFiles (juce::File::findFiles);
+            const auto result = exportWav (engine, channels, file);
+            expect (result.failed() && result.getErrorMessage().contains ("kept.wav"));
+            expectEquals (file.loadFileAsString(), juce::String ("the old one"));
+            expectEquals (folder.getNumberOfChildFiles (juce::File::findFiles), filesBefore);
+            file.setReadOnly (false);
+        }
+
+        folder.deleteRecursively();
+    }
+};
+
+static MixerProjectTests mixerProjectTests;

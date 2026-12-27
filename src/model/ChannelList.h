@@ -32,6 +32,8 @@ public:
     int indexOfSlot (int slot) const;                   // -1 when no channel uses it
 
 private:
+    void followTop();                                   // the sidechain source is the top channel
+
     Engine& engine;
     std::vector<ChannelStrip> all;
 };

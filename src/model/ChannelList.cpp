@@ -18,6 +18,13 @@ void ChannelList::replace (std::vector<ChannelStrip> strips)
         engine.clearChannel (slot);                  // notes and sounds of what was there
 
     all = std::move (strips);
+    followTop();
+}
+
+void ChannelList::followTop()
+{
+    if (! all.empty())
+        engine.setSidechainSource (all.front().slot);
 }
 
 void ChannelList::reset()
@@ -51,6 +58,7 @@ int ChannelList::add()
         engine.clearChannel (slot);
         engine.setVolume (slot, (float) strip.defaultVolume / 100.0f);
         all.push_back (strip);
+        followTop();
         return size() - 1;
     }
 
@@ -64,6 +72,7 @@ bool ChannelList::remove (int index)
 
     engine.clearChannel (all[(size_t) index].slot);
     all.erase (all.begin() + index);
+    followTop();
     return true;
 }
 

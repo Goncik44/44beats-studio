@@ -27,6 +27,7 @@ set(ENGINE_SOURCES
     src/model/ChannelList.cpp
     src/model/Project.cpp
     src/model/ProjectActions.cpp
+    src/model/WavExport.cpp
     src/engine/SampleLoader.cpp)
 set(TEST_SOURCES
     tests/TestMain.cpp

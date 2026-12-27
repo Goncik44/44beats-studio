@@ -4,22 +4,27 @@
 
 namespace
 {
-    constexpr int formatVersion = 1;
+    constexpr int formatVersion = 2;                  // 2 added the mixer
     constexpr const char* appName = "44beats studio";
     constexpr juce::int64 biggestProject = 20 * 1024 * 1024;
 
     struct Saved
     {
         ChannelStrip strip;
-        float volume = 0.8f;
+        float volume = 0.8f, filter = 1.0f;
         bool muted = false, cuts = false;
+        std::array<bool, 4> effects {};            // as in mixerNames
     };
+
+    constexpr Effect mixerEffects[] = { Effect::drive, Effect::reverb, Effect::echo, Effect::sidechain };
+    constexpr const char* mixerNames[] = { "drive", "reverb", "echo", "sidechain" };
 
     struct Contents
     {
         double tempo = 140.0;
         int pattern = 0;
-        bool song = false;
+        bool song = false, limiter = true;
+        float master = 1.0f;
         std::vector<Saved> channels;
         std::vector<std::array<int, 6>> notes;     // pattern, slot, step, pitch, length, type
         std::vector<std::array<int, 3>> clips;     // track, bar, pattern
@@ -31,6 +36,7 @@ namespace
     {
         return isWhole (v) && (juce::int64) v >= low && (juce::int64) v <= high;
     }
+    bool isLevel (const juce::var& v)              { return isNumber (v) && (double) v >= 0.0 && (double) v <= 1.0; }
 
     /** Reads a list of equally long rows of numbers, each within its limits. */
     template <size_t size>
@@ -61,7 +67,7 @@ namespace
         return true;
     }
 
-    bool readChannels (const juce::var& list, std::vector<Saved>& out)
+    bool readChannels (const juce::var& list, std::vector<Saved>& out, bool withMixer)
     {
         if (! list.isArray() || list.size() < 1 || list.size() > Engine::maxChannels)
             return false;
@@ -94,6 +100,23 @@ namespace
             channel.volume = (float) (double) volume;
             channel.muted = (bool) item["muted"];
             channel.cuts = (bool) item["cuts"];
+
+            if (withMixer)
+            {
+                if (! isLevel (item["filter"]))
+                    return false;
+
+                channel.filter = (float) (double) item["filter"];
+
+                for (size_t i = 0; i < channel.effects.size(); ++i)
+                {
+                    if (! item[mixerNames[i]].isBool())
+                        return false;
+
+                    channel.effects[i] = (bool) item[mixerNames[i]];
+                }
+            }
+
             out.push_back (channel);
         }
 
@@ -113,9 +136,21 @@ namespace
             return juce::Result::fail (utf8 ("Ten projekt zapisała nowsza wersja programu."));
 
         const auto& tempo = root["tempo"];
+        const bool withMixer = (int) root["version"] >= 2;     // older files have no effects
+
+        if (withMixer)
+        {
+            const auto& master = root["master"];
+
+            if (! isLevel (master["volume"]) || ! master["limiter"].isBool())
+                return damaged;
+
+            out.master = (float) (double) master["volume"];
+            out.limiter = (bool) master["limiter"];
+        }
 
         if (! isNumber (tempo) || (double) tempo < 60.0 || (double) tempo > 200.0
-            || ! readChannels (root["channels"], out.channels)
+            || ! readChannels (root["channels"], out.channels, withMixer)
             || ! readRows<6> (root["notes"], { { { 0, Engine::numPatterns - 1 }, { 0, Engine::maxChannels - 1 },
                                                  { 0, Engine::numSteps - 1 }, { Engine::minPitch, Engine::maxPitch },
                                                  { 0, Engine::numSteps }, { 0, (int) NoteType::roll4 } } }, out.notes)
@@ -167,6 +202,10 @@ juce::String writeProject (const Engine& engine, const ChannelList& list, bool w
         channel->setProperty ("volume", (double) engine.getVolume (strip.slot));
         channel->setProperty ("muted", engine.isMuted (strip.slot));
         channel->setProperty ("cuts", engine.getCutsItself (strip.slot));
+        channel->setProperty ("filter", (double) engine.getFilter (strip.slot));
+
+        for (size_t i = 0; i < std::size (mixerEffects); ++i)
+            channel->setProperty (mixerNames[i], engine.hasEffect (strip.slot, mixerEffects[i]));
         channels.add (juce::var (channel));
 
         for (int p = 0; p < Engine::numPatterns; ++p)
@@ -181,6 +220,11 @@ juce::String writeProject (const Engine& engine, const ChannelList& list, bool w
             if (const auto clip = engine.getClip (track, bar))
                 clips.add (juce::Array<juce::var> { track, bar, *clip });
 
+    auto* master = new juce::DynamicObject();
+    master->setProperty ("volume", (double) engine.getMasterVolume());
+    master->setProperty ("limiter", engine.getLimiter());
+
+    root->setProperty ("master", juce::var (master));
     root->setProperty ("channels", channels);
     root->setProperty ("notes", notes);
     root->setProperty ("clips", clips);
@@ -212,7 +256,14 @@ juce::Result readProject (const juce::String& text, Engine& engine, ChannelList&
         engine.setVolume (channel.strip.slot, channel.volume);
         engine.setMuted (channel.strip.slot, channel.muted);
         engine.setCutsItself (channel.strip.slot, channel.cuts);
+        engine.setFilter (channel.strip.slot, channel.filter);
+
+        for (size_t i = 0; i < channel.effects.size(); ++i)
+            engine.setEffect (channel.strip.slot, mixerEffects[i], channel.effects[i]);
     }
+
+    engine.setMasterVolume (contents.master);
+    engine.setLimiter (contents.limiter);
 
     for (const auto& n : contents.notes)
         engine.setNote (n[0], n[1], n[2], n[3], { n[4], (NoteType) n[5] });
@@ -289,6 +340,8 @@ void ProjectSession::startNew()
     engine.setPattern (0);
     engine.setSongMode (false);
     engine.setStartBar (0);
+    engine.setMasterVolume (1.0f);
+    engine.setLimiter (true);
 
     current = juce::File();
     markSaved();
