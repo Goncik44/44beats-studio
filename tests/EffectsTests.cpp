@@ -261,6 +261,32 @@ struct EffectsTests : juce::UnitTest
             expectLessThan (biggest, 0.03f);
         }
 
+        beginTest ("switching the limiter while it holds a loud beat down makes no jump");
+        {
+            Engine e;
+            setUp (e, 480);
+
+            for (int c = 0; c < 6; ++c)
+                put (e, c, tone (0.9f, 100.0));
+
+            e.setPlaying (true);
+            float last = run (e, 4800, 480).getSample (0, 4799), biggest = 0.0f;
+
+            for (const bool on : { false, true, false })
+            {
+                e.setLimiter (on);
+                const auto part = run (e, 1010, 480);
+
+                for (int i = 0; i < part.getNumSamples(); ++i)
+                {
+                    biggest = juce::jmax (biggest, std::abs (part.getSample (0, i) - last));
+                    last = part.getSample (0, i);
+                }
+            }
+
+            expectLessThan (biggest, 0.1f);
+        }
+
         beginTest ("clearing a channel switches its effects off");
         {
             Engine e;

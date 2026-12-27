@@ -56,6 +56,7 @@ void Engine::prepare (double sampleRate, int maxBlock)
     reverb.reset();
     ducker.reset();
     limiter.gain = 1.0f;
+    limiterMix = limiterOn ? 1.0f : 0.0f;
     reverbTail = echoTail = 0;
     masterGain = masterVolume;
     channels[(size_t) previewSlot].source = nullptr;       // an old preview must not replay
@@ -108,6 +109,15 @@ std::shared_ptr<const Sample> Engine::getSample (int channel) const
     return isChannel (channel) ? channels[(size_t) channel].source : nullptr;
 }
 
+bool Engine::isSounding() const noexcept
+{
+    for (const auto& channel : channels)
+        if (channel.player.isBusy())
+            return true;
+
+    return false;
+}
+
 void Engine::makeBuffers (int maxBlock)
 {
     blockSize = juce::jmax (1, maxBlock);
@@ -118,6 +128,7 @@ void Engine::makeBuffers (int maxBlock)
     master.setSize (2, blockSize);
     echoIn.setSize (2, blockSize);
     reverbIn.setSize (2, blockSize);
+    beforeLimit.setSize (2, blockSize);
     duckCurve.assign ((size_t) blockSize, 1.0f);
 }
 
@@ -725,10 +736,39 @@ void Engine::mix (juce::AudioBuffer<float>& out, const float* gainAtStart, const
         master.addFrom (side, 0, preview.bus, side, 0, length);
     }
 
-    if (limiterOn)
+    // Switching it fades between the two across the block, like every other switch.
+    const float limit = limiterOn ? 1.0f : 0.0f;
+
+    if (limit > 0.0f || limiterMix > 0.0f)
+    {
+        const bool switching = ! juce::exactlyEqual (limit, limiterMix);
+
+        if (switching)
+            for (int side = 0; side < 2; ++side)
+                beforeLimit.copyFrom (side, 0, master, side, 0, length);
+
         limiter.process (master, length, (float) (1.0 - std::exp (-1.0 / (deviceRate * 0.08))));
+
+        if (switching)
+        {
+            const float step = (limit - limiterMix) / (float) length;
+
+            for (int side = 0; side < 2; ++side)
+            {
+                auto* limited = master.getWritePointer (side);
+                const auto* plain = beforeLimit.getReadPointer (side);
+
+                for (int i = 0; i < length; ++i)
+                    limited[i] = plain[i] + (limiterMix + step * (float) (i + 1)) * (limited[i] - plain[i]);
+            }
+        }
+    }
     else
+    {
         limiter.gain = 1.0f;
+    }
+
+    limiterMix = limit;
 
     for (int side = 0; side < juce::jmin (2, out.getNumChannels()); ++side)
         out.copyFrom (side, 0, master, side, 0, length);

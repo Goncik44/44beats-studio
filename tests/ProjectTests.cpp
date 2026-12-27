@@ -679,6 +679,52 @@ struct MixerProjectTests : juce::UnitTest
             file.setReadOnly (false);
         }
 
+        // A sound made on the spot: a click at each of the given seconds.
+        const auto clicks = [] (std::initializer_list<double> seconds, double length)
+        {
+            auto sample = std::make_shared<Sample>();
+            sample->sampleRate = 44100.0;
+            sample->audio.setSize (1, (int) (44100 * length));
+            sample->audio.clear();
+
+            for (const double at : seconds)
+                sample->audio.setSample (0, (int) (44100 * at), 0.8f);
+
+            return std::shared_ptr<const Sample> (sample);
+        };
+
+        beginTest ("a sound that goes quiet for a while is not cut off there");
+        {
+            Engine engine;
+            ChannelList channels (engine);
+            engine.setSample (0, clicks ({ 0.0, 6.0 }, 7.0));       // two words with a pause
+            engine.setBpm (120);
+            engine.setVolume (0, 1.0f);
+            engine.setStep (0, 0, 0, true);
+            engine.setClip (0, 0, 0);
+            engine.setSongMode (true);
+            const auto file = folder.getChildFile ("pause.wav");
+            expect (exportWav (engine, channels, file).wasOk());
+            const auto audio = load (file);
+            expectEquals (hits (audio), 2);
+            expect (audio.getNumSamples() >= 7 * 44100 && audio.getNumSamples() < 9 * 44100);
+        }
+
+        beginTest ("a long sound, played an octave down, is exported to its end");
+        {
+            Engine engine;
+            ChannelList channels (engine);
+            engine.setSample (0, clicks ({ 0.0, 29.0 }, 30.0));
+            engine.setBpm (120);
+            engine.setVolume (0, 1.0f);
+            engine.setNote (0, 0, 15, -12, {});                     // the last step: 58 s still to go
+            const auto file = folder.getChildFile ("long.wav");
+            expect (exportWav (engine, channels, file).wasOk());
+            const auto audio = load (file);
+            expect (audio.getNumSamples() >= 60 * 44100);
+            expect (audio.getMagnitude (0, 55 * 44100, audio.getNumSamples() - 55 * 44100) > 0.05f);
+        }
+
         folder.deleteRecursively();
     }
 };

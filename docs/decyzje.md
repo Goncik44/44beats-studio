@@ -110,3 +110,20 @@
 - Final: minor (deferred): the window wiring for New/Open (stopping loads of the old project) has no automated test
 - Na etap 6: eksport do WAV ma grać piosenkę raz do końca (dziś silnik zapętla); mikser musi trafić do pliku projektu i do `writeProject`, inaczej jego zmiany nie będą liczone jako niezapisane.
 
+## Etap 6
+
+- Mikser (F9 albo przycisk „Mikser”): na każdym kanale suwak głośności, gałka Filtr (w lewo = przytłumiony), Przester, Pogłos, Echo i Sidechain; na Masterze suwak i Limiter (domyślnie włączony).
+- Echo powtarza co 3 kroki w tempie. Sidechain ścisza kanał przy każdej nucie górnego kanału w racku (zwykle Kick).
+- Eksport WAV (Ctrl+E): w trybie SONG cały utwór raz, w PAT wybrany pattern 4 razy, potem wybrzmienie; 44,1 kHz, 24 bity, stereo.
+- Projekty zapisują się w wersji 2; starsze otwierają się z wyłączonymi efektami. Program sprzed etapu 6 nie otworzy nowych projektów.
+- Ruling: effects are on/off with settings chosen by us, only filter and faders are continuous - a beginner has less to get wrong - cost if wrong: add knobs later.
+- Ruling: export runs on the window thread - cost if wrong: the window freezes briefly during export.
+- Ruling: with the mixer open the panel takes 300 px, so at 960x600 the rack shows three rows and scrolls - faders need room - cost if wrong: more scrolling in the smallest window.
+- Final: fixed (RED→GREEN, suite 898/898): export cut off a sound that was still playing (a pause inside it, or longer than 20 s); switching the limiter on a loud beat made a jump.
+- Final: Ruling: the sidechain source changes when the top channel is removed - the rule is "the top channel" - cost if wrong: move nothing, but the pumping follows another sound.
+- Final: Ruling: browser previews skip the master fader but pass the limiter; a mono output plays the left side only; the file ends with about a second of silence - cost if wrong: none worth a change now.
+- Final: minor (deferred): a fully muted beat (or master at 0) exports as a silent file and reports success
+- Final: minor (deferred): a typed export name with another ending gets `.wav` added, and a file of that longer name would be replaced without asking
+- Final: minor (deferred): no tests for a tempo change while the echo rings, or for sample rates other than 44,1 and 48 kHz
+- Na etap 7: wtyczka to instrument na kanale - jej wyjście ma iść przez `Channel::bus` (efekty, fader, sidechain); eksport kopiuje projekt do drugiego silnika, więc musi też kopiować stan wtyczek.
+

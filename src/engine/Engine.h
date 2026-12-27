@@ -88,6 +88,10 @@ public:
     void setBarLimit (int bars) noexcept               { barLimit = bars; }
     bool hasFinished() const noexcept                  { return finished; }
 
+    /** Some sound has not reached its end, though it may be quiet just now.
+        Only for the thread that runs process(), as the export does. */
+    bool isSounding() const noexcept;
+
     std::shared_ptr<const Sample> getSample (int channel) const;   // as loaded from disk
 
     void audition (int channel, int pitch = 0) noexcept;   // one preview at a time, even when stopped
@@ -186,6 +190,8 @@ private:
     juce::Reverb reverb;
     Limiter limiter;
     float masterGain = 1.0f;
+    juce::AudioBuffer<float> beforeLimit;              // to fade between limited and not
+    float limiterMix = 1.0f;
     int reverbTail = 0, echoTail = 0;                  // samples still ringing
     int barsPlayed = 0;
 

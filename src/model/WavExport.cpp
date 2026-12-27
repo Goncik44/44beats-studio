@@ -9,7 +9,8 @@ namespace
     constexpr int blockSize = 512;
     constexpr int bitsPerSample = 24;
     constexpr int patternRepeats = 4;
-    constexpr int longestRingOut = (int) (20 * exportRate);
+    // A sound can be 30 s, twice that an octave down, and then the echo and reverb.
+    constexpr int longestRingOut = (int) (75 * exportRate);
     constexpr int quietEnough = (int) exportRate;          // a second of silence ends the file
     constexpr float silence = 1.0e-4f;                     // -80 dB
 
@@ -33,7 +34,8 @@ namespace
             if (engine.hasFinished())
             {
                 ringing += blockSize;
-                quiet = block.getMagnitude (0, blockSize) < silence ? quiet + blockSize : 0;
+                // A pause inside a sound is not its end.
+                quiet = ! engine.isSounding() && block.getMagnitude (0, blockSize) < silence ? quiet + blockSize : 0;
             }
         }
 
