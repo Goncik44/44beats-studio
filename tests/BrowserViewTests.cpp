@@ -65,6 +65,14 @@ struct BrowserViewTests : juce::UnitTest
             expectEquals (view.getDragSourceDescription (fileRow).toString(), kick.getFullPathName());
         }
 
+        beginTest ("an empty result says so instead of showing nothing");
+        {
+            view.setSearch ("zzz");
+            expect (view.countText().startsWith ("Nic nie znaleziono"), view.countText());
+            view.setSearch ({});
+            expect (! view.countText().startsWith ("Nic nie znaleziono"));
+        }
+
         beginTest ("typing in the search box narrows the list");
         {
             view.setSearch ("snare");

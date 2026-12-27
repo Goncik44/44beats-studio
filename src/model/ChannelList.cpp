@@ -21,6 +21,17 @@ void ChannelList::replace (std::vector<ChannelStrip> strips)
     followTop();
 }
 
+void ChannelList::restore (std::vector<ChannelStrip> strips)
+{
+    all = std::move (strips);
+
+    for (int slot = 0; slot < Engine::maxChannels; ++slot)
+        if (indexOfSlot (slot) < 0)
+            engine.clearChannel (slot);
+
+    followTop();
+}
+
 void ChannelList::followTop()
 {
     if (! all.empty())

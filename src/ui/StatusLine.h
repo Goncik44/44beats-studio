@@ -9,6 +9,8 @@ public:
     void setDeviceMissing (bool isMissing)     { deviceMissing = isMissing; }
     void setNote (const juce::String& text)    { note = text; }
 
+    bool hasNote() const                       { return note.isNotEmpty(); }
+
     juce::String text() const
     {
         if (! deviceMissing)

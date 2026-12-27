@@ -12,6 +12,8 @@
 #include "remote/McpServer.h"
 #include "BrowserView.h"
 #include "ChannelUse.h"
+#include "HelpView.h"
+#include "model/History.h"
 #include "MixerView.h"
 #include "PianoRollView.h"
 #include "PlaylistView.h"
@@ -41,7 +43,7 @@ class MainView : public juce::Component,
                  private juce::Timer
 {
 public:
-    MainView();
+    explicit MainView (bool useSoundCard = true);          // tests run without one, silently
     ~MainView() override;
 
     void paint (juce::Graphics&) override;
@@ -51,10 +53,16 @@ public:
     void requestClose (std::function<void()> quit)          { actions.close (std::move (quit)); }
     bool hasUnsavedChanges() const                          { return session.isDirty(); }
 
+    bool keyStateChanged (bool isKeyDown) override;
+    void checkpoint();                                     // what changed since the last one can be undone
+    void tick()                                            { timerCallback(); }
+    juce::String statusText() const                        { return message.getText(); }
+    bool isHelpShown() const                               { return help.isVisible(); }
+
     void showDemoBeat();                                   // a simple beat in P1, for pictures of the window
     void waitForBackgroundWork();                          // for those pictures: sounds and list in place
     void openSomeSounds();                                 // once, for the same pictures
-    void putPlugin (const juce::File&);                    // on the selected channel if empty, else a new one
+    bool putPlugin (const juce::File&);                    // on the selected channel if empty, else a new one
     bool openProject (const juce::File&);
     void startMcpIfRemembered();                           // control by Claude, if left switched on
     juce::String answerMcp (const juce::String&);          // one MCP message, on the window thread
@@ -87,7 +95,8 @@ private:
     void chooseSample();
     void showPluginMenu();
     void switchMcp (bool on);
-    void showOutsideChanges();                             // after Claude changed something
+    void showAllAgain();                                   // after undo, or after Claude changed something
+    void takeBack (bool redo);
     void choosePluginFolder();
     juce::Array<juce::File> pluginFolders() const;
     bool openPluginWindow();                               // of the selected channel
@@ -133,7 +142,7 @@ private:
     juce::Label position;
     std::array<PatternButton, Engine::numPatterns> patternButtons;
     juce::Label rackTitle, soundName, message;
-    juce::TextButton loadButton, pluginButton { "Wtyczka..." };
+    juce::TextButton loadButton, pluginButton { "Wtyczka..." }, helpButton { "?" };
     ChannelList channels { engine };
     RackView rack { engine, channels };
     juce::Viewport rackViewport;
@@ -154,6 +163,11 @@ private:
     int titleWait = 0;                                     // timer ticks until the title is checked
     juce::File lastFolder;
     bool silentHint = false;                               // "nothing to hear" is on screen
+    bool spaceHeld = false;                                // a held key repeats: act once
+    int messageAge = 0;                                    // timer ticks the note has been shown
+    History history { engine, channels };
+    HelpView help;
+    juce::TooltipWindow tooltips { this, 500 };
     McpServer mcp { [this] (const juce::String& m) { return answerMcp (m); } };   // last: stops first
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainView)

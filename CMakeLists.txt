@@ -25,6 +25,7 @@ set(ENGINE_SOURCES
     src/engine/DeviceKeeper.cpp
     src/engine/Engine.cpp
     src/model/ChannelList.cpp
+    src/model/History.cpp
     src/model/Project.cpp
     src/model/ProjectActions.cpp
     src/model/WavExport.cpp
@@ -39,6 +40,7 @@ set(TEST_SOURCES
     tests/ClockTests.cpp
     tests/DeviceTests.cpp
     tests/EngineTests.cpp
+    tests/HistoryTests.cpp
     tests/InstrumentTests.cpp
     tests/EffectsTests.cpp
     tests/LoaderTests.cpp

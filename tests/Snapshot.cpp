@@ -8,6 +8,109 @@ struct SnapshotTool : juce::UnitTest
 {
     SnapshotTool() : juce::UnitTest ("Snapshot") {}
 
+    static juce::var project (MainView& view)
+    {
+        const auto answer = juce::JSON::parse (view.answerMcp (
+            R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_project","arguments":{}}})"));
+        return juce::JSON::parse (answer["result"]["content"][0]["text"].toString());
+    }
+
+    static void mcp (MainView& view, const juce::String& tool, const juce::String& arguments)
+    {
+        view.answerMcp (R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":")" + tool
+                        + R"(","arguments":)" + arguments + "}}");
+    }
+
+    static void collect (juce::Component& parent, juce::Array<juce::Component*>& out)
+    {
+        for (auto* child : parent.getChildren())
+        {
+            if (dynamic_cast<juce::ScrollBar*> (child) != nullptr)
+                continue;
+
+            out.add (child);
+            collect (*child, out);
+        }
+    }
+
+    /** What someone using the program runs into: undo, keys, tooltips, help. */
+    void checkEveryday (MainView& view, const std::function<void (const juce::String&, int, int)>& picture)
+    {
+        using Key = juce::KeyPress;
+        const auto ctrl = juce::ModifierKeys::commandModifier;
+        const auto notes = [&view] { return project (view)["notes"].size(); };
+
+        beginTest ("Ctrl+Z takes back, Ctrl+Y brings back");
+        view.checkpoint();
+        const int before = notes();
+        mcp (view, "set_notes", R"({"pattern":1,"channel":1,"notes":[{"step":2},{"step":4},{"step":6}]})");
+        const int after = notes();
+        expect (after != before);
+        view.checkpoint();
+        view.keyPressed (Key ('z', ctrl, 0));
+        expectEquals (notes(), before);
+        view.keyPressed (Key ('y', ctrl, 0));
+        expectEquals (notes(), after);
+        view.keyPressed (Key ('z', ctrl, 0));
+        view.keyPressed (Key ('z', ctrl | juce::ModifierKeys::shiftModifier, 0));
+        expectEquals (notes(), after);
+
+        beginTest ("holding Space does not switch Play on and off");
+        view.keyPressed (Key (Key::spaceKey));
+        view.keyPressed (Key (Key::spaceKey));                     // the key repeating
+        expect ((bool) project (view)["playing"]);
+        view.keyStateChanged (false);                              // let go
+        view.keyPressed (Key (Key::spaceKey));
+        expect (! (bool) project (view)["playing"]);
+        view.keyStateChanged (false);
+
+        beginTest ("a message does not stay for ever");
+        view.keyPressed (Key ('l'));
+        expect (view.statusText().isNotEmpty());
+        view.keyPressed (Key ('l'));
+
+        for (int i = 0; i < 600; ++i)
+            view.tick();
+
+        expect (view.statusText().startsWith (juce::String::fromUTF8 ("Nazwa kana")), view.statusText());   // the usual hint again
+
+        beginTest ("every button and knob says what it does");
+        juce::Array<juce::Component*> all;
+        collect (view, all);
+        juce::StringArray silent;
+
+        for (auto* c : all)
+            if (auto* button = dynamic_cast<juce::Button*> (c); button != nullptr && button->getTooltip().isEmpty())
+                silent.add (button->getButtonText());
+            else if (auto* slider = dynamic_cast<juce::Slider*> (c); slider != nullptr && slider->getTooltip().isEmpty())
+                silent.add ("a slider");
+
+        expect (silent.isEmpty(), silent.joinIntoString (", "));
+
+        beginTest ("the tempo can be typed");
+        bool tempoTypes = false;
+
+        for (auto* c : all)
+            if (auto* slider = dynamic_cast<juce::Slider*> (c); slider != nullptr && slider->getTextValueSuffix() == " BPM")
+                tempoTypes = slider->isTextBoxEditable();
+
+        expect (tempoTypes);
+
+        beginTest ("F1 shows the help, Esc puts it away");
+        expect (! view.isHelpShown());
+        view.keyPressed (Key (Key::F1Key));
+        expect (view.isHelpShown());
+        picture ("help", 1280, 800);
+        picture ("help", 960, 600);
+        view.keyPressed (Key (Key::escapeKey));
+        expect (! view.isHelpShown());
+
+        beginTest ("the piano roll of an empty channel says so");
+        mcp (view, "set_transport", R"({"pattern":1})");
+        view.keyPressed (Key (Key::F5Key));
+        picture ("plain", 1280, 800);
+    }
+
     void runTest() override
     {
         const auto folder = juce::SystemStats::getEnvironmentVariable ("SNAPSHOT_DIR", {});
@@ -20,7 +123,7 @@ struct SnapshotTool : juce::UnitTest
         juce::LookAndFeel::setDefaultLookAndFeel (&theme);
 
         {
-            MainView view;
+            MainView view (false);                                // no sound card: nothing is heard
             view.waitForBackgroundWork();
             view.openSomeSounds();
             expect (! view.hasUnsavedChanges());                  // a fresh start asks nothing on close
@@ -114,6 +217,8 @@ struct SnapshotTool : juce::UnitTest
                 expect (! view.hasUnsavedChanges());
                 picture ("new", 1280, 800);
             }
+
+            checkEveryday (view, picture);
         }
 
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);

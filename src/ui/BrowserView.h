@@ -8,6 +8,7 @@ class BrowserView : public juce::Component,
                     private juce::ListBoxModel
 {
 public:
+    juce::String countText() const                  { return count.getText(); }
     static constexpr int rowHeight = 24;
 
     explicit BrowserView (BrowserModel&);

@@ -95,6 +95,19 @@ struct BrowserTests : juce::UnitTest
             expectEquals (describe (model), juce::String ("+ Trap"));
         }
 
+        beginTest ("search ignores the case of Polish letters too");
+        {
+            const auto polish = juce::File::createTempFile ("polish");
+            expect (polish.getChildFile (juce::String::fromUTF8 ("\xc5\x81\xc3\xb3""d\xc5\xba.wav")).create().wasOk());
+            BrowserModel model (settings);
+            model.setFiles (scanSounds ({ polish }, [] { return false; }));
+            model.setSearch (juce::String::fromUTF8 ("\xc5\x82\xc3\xb3""d\xc5\xba"));
+            expectEquals ((int) model.rows().size(), 1);
+            model.setSearch (juce::String::fromUTF8 ("\xc5\x81\xc3\x93""D\xc5\xb9"));
+            expectEquals ((int) model.rows().size(), 1);
+            polish.deleteRecursively();
+        }
+
         beginTest ("favourites and added folders are remembered");
         {
             const auto kick = pack.root.getChildFile ("Kicks/Kick 2.wav");

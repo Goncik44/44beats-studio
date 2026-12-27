@@ -1,5 +1,6 @@
 #include "MainView.h"
 #include "model/WavExport.h"
+#include "model/Files.h"
 #include "Channels.h"
 #include "DefaultKit.h"
 #include "Theme.h"
@@ -35,12 +36,6 @@ namespace
                    .getChildFile ("plugin-folders.txt");
     }
 
-    juce::String pluginName (const ChannelStrip& strip)
-    {
-        const auto xml = juce::parseXML (strip.plugin);
-        return xml != nullptr ? xml->getStringAttribute ("name") : utf8 ("wtyczka");
-    }
-
     juce::File browserSettings()
     {
         return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
@@ -56,7 +51,7 @@ namespace
     }
 }
 
-MainView::MainView() : browserModel (browserSettings())
+MainView::MainView (bool useSoundCard) : browserModel (browserSettings())
 {
     setWantsKeyboardFocus (true);
 
@@ -78,15 +73,25 @@ MainView::MainView() : browserModel (browserSettings())
     mixer.onEdit = [this]
     {
         rack.syncControls();
-        showTitle();
+        titleWait = juce::jmin (titleWait, 3);     // soon, not on every step of a drag
     };
 
     tempo.setSliderStyle (juce::Slider::LinearHorizontal);
-    tempo.setTextBoxStyle (juce::Slider::TextBoxLeft, true, 80, 28);
+    tempo.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 80, 28);
     tempo.setRange (60.0, 200.0, 1.0);
     tempo.setTextValueSuffix (" BPM");
     tempo.onValueChange = [this] { engine.setBpm (tempo.getValue()); };
     tempo.setValue (140.0, juce::sendNotificationSync);
+
+    fileButton.setTooltip (utf8 ("Nowy, otwórz, zapisz, eksport, cofnij"));
+    playButton.setTooltip (utf8 ("Play / Stop (Spacja)"));
+    patButton.setTooltip (utf8 ("Gra w kółko wybrany pattern (L)"));
+    songButton.setTooltip (utf8 ("Gra utwór z playlisty (L)"));
+    mixerButton.setTooltip (utf8 ("Głośność i efekty (F9)"));
+    tempo.setTooltip (utf8 ("Tempo: przeciągnij albo kliknij liczbę i wpisz"));
+    pluginButton.setTooltip (utf8 ("Instrumenty VST3, np. Surge XT"));
+    helpButton.setTooltip (utf8 ("Pomoc i skróty (F1)"));
+    helpButton.onClick = [this] { grabKeyboardFocus(); help.setVisible (true); help.toFront (false); };
 
     position.setJustificationType (juce::Justification::centred);
     position.setColour (juce::Label::backgroundColourId, colours::background);
@@ -97,6 +102,7 @@ MainView::MainView() : browserModel (browserSettings())
         auto& button = patternButtons[(size_t) p];
         button.setButtonText ("P" + juce::String (p + 1));
         button.setColour (juce::TextButton::buttonOnColourId, patternColour (p));
+        button.setTooltip (utf8 ("Pattern ") + juce::String (p + 1) + utf8 (". Prawy klik: kopiuj albo wyczyść."));
         button.onChoose = [this, p] { grabKeyboardFocus(); choosePattern (p); };
         button.onMenu = [this, p] { grabKeyboardFocus(); showPatternMenu (p); };
     }
@@ -117,7 +123,10 @@ MainView::MainView() : browserModel (browserSettings())
     pluginButton.onClick = [this] { grabKeyboardFocus(); showPluginMenu(); };
     session.makePlugin = [this] (const juce::String& description, const juce::MemoryBlock& state, juce::String& error)
     {
-        return std::shared_ptr<Instrument> (pluginHost.restore (description, state, error, pluginFolders()));
+        juce::MouseCursor::showWaitCursor();
+        std::shared_ptr<Instrument> restored = pluginHost.restore (description, state, error, pluginFolders());
+        juce::MouseCursor::hideWaitCursor();
+        return restored;
     };
 
     rackTitle.setFont (juce::FontOptions (15.0f, juce::Font::bold));
@@ -127,7 +136,7 @@ MainView::MainView() : browserModel (browserSettings())
     rack.onChannelChosen = [this] (int) { grabKeyboardFocus(); showChannel(); openRoll(); };
     rack.onEdit = [this] { pianoRoll.grid().repaint(); };
     pianoRoll.onEdit = [this] { rack.repaint(); };
-    playlist.onEdit = [this] { showTitle(); };
+    playlist.onEdit = [this] { titleWait = juce::jmin (titleWait, 3); };
 
     actions.onReplaced = [this] { projectReplaced(); };
     actions.onSaved = [this]
@@ -180,7 +189,7 @@ MainView::MainView() : browserModel (browserSettings())
     };
 
     // Nothing here takes the keyboard, so Space always means Play/Stop.
-    juce::Array<juce::Component*> controls { &fileButton, &playButton, &patButton, &songButton, &mixerButton, &tempo, &loadButton, &pluginButton };
+    juce::Array<juce::Component*> controls { &fileButton, &playButton, &patButton, &songButton, &mixerButton, &tempo, &loadButton, &pluginButton, &helpButton };
 
     for (auto& button : patternButtons)
         controls.add (&button);
@@ -204,6 +213,7 @@ MainView::MainView() : browserModel (browserSettings())
     addChildComponent (pianoRoll);
     addChildComponent (mixer);
     addAndMakeVisible (playlist);
+    addChildComponent (help);
 
     const auto packs = drumPacks();
     lastFolder = packs.isDirectory() ? packs : juce::File::getSpecialLocation (juce::File::userMusicDirectory);
@@ -217,11 +227,21 @@ MainView::MainView() : browserModel (browserSettings())
     showChannel();
     timerCallback();
     startTimerHz (30);
+    history.reset();
 
     player.setSource (&source);
-    devices.addAudioCallback (&player);
-    devices.addChangeListener (this);
-    changeListenerCallback (nullptr);    // opens the sound card
+
+    if (useSoundCard)
+    {
+        devices.addAudioCallback (&player);
+        devices.addChangeListener (this);
+        changeListenerCallback (nullptr);    // opens the sound card
+    }
+    else
+    {
+        engine.prepare (44100.0, 512);
+        refreshMessage();                    // the hint line, as with a sound card
+    }
 
     setSize (1280, 800);
 }
@@ -264,7 +284,7 @@ void MainView::resized()
     bar.removeFromLeft (2);
     songButton.setBounds (bar.removeFromLeft (56));
     bar.removeFromLeft (10);
-    tempo.setBounds (bar.removeFromLeft (190));
+    tempo.setBounds (bar.removeFromLeft (170));
     bar.removeFromLeft (10);
     position.setBounds (bar.removeFromLeft (72));
     bar.removeFromLeft (10);
@@ -280,6 +300,9 @@ void MainView::resized()
 
     bar.removeFromLeft (Engine::numPatterns / 2 * 37 + 7);
     mixerButton.setBounds (bar.removeFromLeft (68));
+    bar.removeFromLeft (6);
+    helpButton.setBounds (bar.removeFromLeft (30));
+    help.setBounds (getLocalBounds());
 
     message.setBounds (getLocalBounds().removeFromBottom (statusHeight).reduced (margin, 4));
     browser.setBounds (belowBar (getLocalBounds()).removeFromLeft (browserWidth));
@@ -351,6 +374,19 @@ void MainView::showPlaylist()
 
 bool MainView::keyPressed (const juce::KeyPress& key)
 {
+    if (help.isVisible() && (key == juce::KeyPress::escapeKey || key == juce::KeyPress::F1Key))
+    {
+        help.setVisible (false);
+        return true;
+    }
+
+    if (key == juce::KeyPress::F1Key)
+    {
+        help.setVisible (true);
+        help.toFront (false);
+        return true;
+    }
+
     if (key == juce::KeyPress::escapeKey)
     {
         engine.stopPreview();
@@ -359,7 +395,11 @@ bool MainView::keyPressed (const juce::KeyPress& key)
 
     constexpr auto ctrl = juce::ModifierKeys::commandModifier;
 
-    if (key == juce::KeyPress ('s', ctrl | juce::ModifierKeys::shiftModifier, 0))
+    if (key == juce::KeyPress ('z', ctrl, 0))
+        takeBack (false);
+    else if (key == juce::KeyPress ('y', ctrl, 0) || key == juce::KeyPress ('z', ctrl | juce::ModifierKeys::shiftModifier, 0))
+        takeBack (true);
+    else if (key == juce::KeyPress ('s', ctrl | juce::ModifierKeys::shiftModifier, 0))
         actions.saveAs();
     else if (key == juce::KeyPress ('s', ctrl, 0))
         actions.save();
@@ -388,7 +428,12 @@ bool MainView::keyPressed (const juce::KeyPress& key)
             openRoll();
     }
     else if (key == juce::KeyPress::spaceKey)
-        togglePlay();
+    {
+        if (! spaceHeld)
+            togglePlay();
+
+        spaceHeld = true;
+    }
     else
         return false;
 
@@ -432,6 +477,7 @@ void MainView::showDemoBeat()
     engine.setEffect (4, Effect::echo, true);
     engine.setFilter (2, 0.7f);
     session.markSaved();
+    history.reset();
     rack.select (3);
     showChannel();
     rack.repaint();
@@ -555,6 +601,16 @@ void MainView::timerCallback()
 {
     collectResults();
 
+    // A change is one step for undo once the mouse lets go and its sounds are in.
+    if (! juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown() && ! loader.isBusy())
+        history.commit();
+
+    if (spaceHeld && ! juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::spaceKey))
+        spaceHeld = false;
+
+    if (! silentHint && status.hasNote() && ++messageAge > 450)     // about 15 seconds
+        showMessage ({});
+
     const int step = engine.getPlayingStep();
     const int bar = engine.getPlayingBar();
     position.setText (step < 0 ? juce::String ("-")
@@ -643,14 +699,19 @@ void MainView::showPatternMenu (int target)
     menu.addItem (1, utf8 ("Skopiuj tu Pattern ") + juce::String (from + 1)
                          + utf8 (" (zastąpi nuty w P") + juce::String (target + 1) + ")",
                   from != target);
+    menu.addItem (2, utf8 ("Wyczyść nuty w P") + juce::String (target + 1));
 
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (patternButtons[(size_t) target]),
                         [safe = juce::Component::SafePointer<MainView> (this), from, target] (int chosen)
                         {
-                            if (safe == nullptr || chosen != 1)
+                            if (safe == nullptr || chosen <= 0)
                                 return;
 
-                            safe->engine.copyPattern (from, target);
+                            if (chosen == 1)
+                                safe->engine.copyPattern (from, target);
+                            else
+                                safe->engine.clearPattern (target);
+
                             safe->choosePattern (target);
                             safe->rack.repaint();
                             safe->pianoRoll.grid().repaint();
@@ -675,6 +736,10 @@ void MainView::showFileMenu()
     menu.addSeparator();
     add (5, "Eksportuj WAV...", "Ctrl+E");
     menu.addSeparator();
+    add (7, utf8 ("Cofnij"), "Ctrl+Z");
+    add (8, utf8 ("Przywróć"), "Ctrl+Y");
+    menu.addSeparator();
+    add (9, "Pomoc", "F1");
     menu.addItem (6, "Sterowanie przez Claude (MCP)", true, mcp.port() != 0);
 
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (fileButton),
@@ -689,6 +754,9 @@ void MainView::showFileMenu()
                             else if (chosen == 4)  safe->actions.saveAs();
                             else if (chosen == 5)  safe->chooseExportFile();
                             else if (chosen == 6)  safe->switchMcp (safe->mcp.port() == 0);
+                            else if (chosen == 7)  safe->takeBack (false);
+                            else if (chosen == 8)  safe->takeBack (true);
+                            else if (chosen == 9)  safe->keyPressed (juce::KeyPress (juce::KeyPress::F1Key));
                         });
 }
 
@@ -728,8 +796,7 @@ void MainView::chooseExportFile()
 
 void MainView::exportTo (juce::File file)
 {
-    if (! file.hasFileExtension ("wav"))
-        file = file.getSiblingFile (file.getFileName() + ".wav");
+    file = withEnding (file, "wav");
 
     juce::MouseCursor::showWaitCursor();
     const auto result = exportWav (engine, channels, file, session.makePlugin);
@@ -738,8 +805,13 @@ void MainView::exportTo (juce::File file)
     if (result.failed())
         actions.onProblem (result.getErrorMessage());
     else
+    {
+        const auto left = leftOutOfExport (engine, channels);
         showMessage (utf8 ("Zapisano WAV: ") + file.getFileName()
-                     + (engine.isSongMode() ? utf8 (" (cały utwór).") : utf8 (" (pattern 4 razy).")));
+                     + (engine.isSongMode() ? utf8 (" (cały utwór).") : utf8 (" (pattern 4 razy)."))
+                     + (left.isEmpty() ? juce::String()
+                                       : utf8 (" Bez kanałów z brakującą wtyczką: ") + left.joinIntoString (", ") + "."));
+    }
 }
 
 void MainView::giveDefaultKit()
@@ -824,6 +896,7 @@ void MainView::projectReplaced()
     showPlaylist();
     playlist.showStart();
     showChannel();
+    history.reset();
     showTitle();
 }
 
@@ -961,8 +1034,22 @@ void MainView::showPluginMenu()
     menu.addSeparator();
     menu.addItem (addFolder, utf8 ("Dodaj folder z wtyczkami..."));
 
+    juce::StringArray added;
+    pluginFolderList().readLines (added);
+    added.removeEmptyStrings();
+
+    if (! added.isEmpty())
+    {
+        juce::PopupMenu remove;
+
+        for (int i = 0; i < added.size(); ++i)
+            remove.addItem (addFolder + 1 + i, added[i]);
+
+        menu.addSubMenu (utf8 ("Usuń folder z listy (pliki zostają)"), remove);
+    }
+
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (pluginButton),
-                        [safe = juce::Component::SafePointer<MainView> (this), found] (int chosen)
+                        [safe = juce::Component::SafePointer<MainView> (this), found, added] (int chosen)
                         {
                             if (safe == nullptr || chosen <= 0)
                                 return;
@@ -971,9 +1058,15 @@ void MainView::showPluginMenu()
                             {
                                 safe->choosePluginFolder();
                             }
-                            else if (chosen <= found.size())
+                            else if (chosen > addFolder)
                             {
-                                safe->putPlugin (found[chosen - 1]);
+                                auto kept = added;
+                                kept.remove (chosen - addFolder - 1);
+                                pluginFolderList().replaceWithText (kept.isEmpty() ? juce::String()
+                                                                                  : kept.joinIntoString ("\n") + "\n");
+                            }
+                            else if (chosen <= found.size() && safe->putPlugin (found[chosen - 1]))
+                            {
                                 safe->openPluginWindow();
                             }
                         });
@@ -999,7 +1092,7 @@ void MainView::choosePluginFolder()
                           });
 }
 
-void MainView::putPlugin (const juce::File& file)
+bool MainView::putPlugin (const juce::File& file)
 {
     juce::String error;
     juce::MouseCursor::showWaitCursor();
@@ -1009,7 +1102,7 @@ void MainView::putPlugin (const juce::File& file)
     if (plugin == nullptr)
     {
         actions.onProblem (error);
-        return;
+        return false;
     }
 
     // Onto the selected channel when there is nothing on it to lose, else onto a new one.
@@ -1029,7 +1122,7 @@ void MainView::putPlugin (const juce::File& file)
         if (index < 0)
         {
             showMessage (utf8 ("Nie ma już wolnego kanału: usuń któryś i spróbuj jeszcze raz."));
-            return;
+            return false;
         }
 
         rack.rebuild();
@@ -1052,6 +1145,7 @@ void MainView::putPlugin (const juce::File& file)
                       ? utf8 ("Dodano kanał z wtyczką ") + plugin->name()
                       : plugin->name() + utf8 (" jest na kanale ") + channels[index].name)
                  + utf8 (". Kliknij nazwę kanału i wstaw nuty w piano rollu."));
+    return true;
 }
 
 bool MainView::openPluginWindow()
@@ -1190,22 +1284,28 @@ void MainView::showChannel()
                        juce::dontSendNotification);
     loadButton.setButtonText (loaded ? utf8 ("Okno wtyczki")
                               : use == Holds::missingPlugin ? utf8 ("Brak wtyczki") : utf8 ("Wczytaj dźwięk"));
+    loadButton.setTooltip (loaded ? utf8 ("Otwiera okno instrumentu")
+                           : use == Holds::missingPlugin ? utf8 ("Tej wtyczki nie ma na komputerze")
+                                                         : utf8 ("Wybierz plik dźwiękowy dla zaznaczonego kanału"));
 }
 
 void MainView::showMessage (const juce::String& text)
 {
     status.setNote (text);
+    messageAge = 0;
     refreshMessage();
 }
 
 void MainView::refreshMessage()
 {
     const auto text = status.text();
-    const auto hint = mixer.isVisible()
+    const auto hint = pianoRoll.isVisible() && ! engine.hasSound (pianoRoll.channelSlot())
+        ? utf8 ("Ten kanał nie ma dźwięku: dwuklik na dźwięku z lewej go doda.")
+        : mixer.isVisible()
         ? utf8 ("Mikser: suwak = głośność, Filtr w lewo = przytłumiony dźwięk, dwuklik = jak było. F9: zamknij.")
         : pianoRoll.isVisible()
         ? utf8 ("Piano roll: klik = nuta, przeciągnij w prawo = długość, prawy = usuń. Spacja: Play. F5: playlista.")
-        : utf8 ("Klik w nazwę kanału: piano roll. Dźwięk: dwuklik lub przeciągnij na kanał. Spacja: Play. L: PAT/SONG. F9: mikser.");
+        : utf8 ("Nazwa kanału: piano roll. Dźwięk: dwuklik lub przeciągnij. Spacja: Play. Ctrl+Z: cofnij. F1: pomoc.");
 
     message.setText (text.isNotEmpty() ? text : hint, juce::dontSendNotification);
 }
@@ -1254,13 +1354,17 @@ juce::String MainView::answerMcp (const juce::String& request)
                        return exportWav (engine, channels, file, session.makePlugin);
                    },
                    [] { return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("44beats studio"); },
-                   [this] { showOutsideChanges(); },
+                   [this]
+                   {
+                       showAllAgain();
+                       showMessage (utf8 ("Claude zmienił projekt (Ctrl+Z cofa)."));
+                   },
                    [this] (int slot) { loader.cancel (slot); } };
 
     return handleMcp (request, host);
 }
 
-void MainView::showOutsideChanges()
+void MainView::showAllAgain()
 {
     playButton.setButtonText (engine.isPlaying() ? "Stop" : "Play");
     silentHint = false;
@@ -1276,5 +1380,32 @@ void MainView::showOutsideChanges()
     repaint();
     showChannel();
     showTitle();
-    showMessage (utf8 ("Claude zmienił projekt."));
+}
+
+bool MainView::keyStateChanged (bool)
+{
+    if (! juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::spaceKey))
+        spaceHeld = false;
+
+    return false;
+}
+void MainView::checkpoint()
+{
+    history.commit();
+}
+
+void MainView::takeBack (bool redo)
+{
+    if (! (redo ? history.redo() : history.undo()))
+    {
+        showMessage (redo ? utf8 ("Nie ma czego przywrócić.") : utf8 ("Nie ma czego cofnąć."));
+        return;
+    }
+
+    for (const int index : history.waitingForSound())
+        if (channels[index].sound.existsAsFile())
+            load (index, channels[index].sound, false);
+
+    showAllAgain();
+    showMessage (redo ? utf8 ("Przywrócono.") : utf8 ("Cofnięto."));
 }

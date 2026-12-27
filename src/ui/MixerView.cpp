@@ -35,6 +35,8 @@ struct MixerView::Strip : juce::Component
             slider->setWantsKeyboardFocus (false);
         }
 
+        fader.setTooltip (utf8 (master ? "Głośność całości (dwuklik: jak było)" : "Głośność (dwuklik: jak było)"));
+        filter.setTooltip (utf8 ("Filtr: w lewo dźwięk jest przytłumiony"));
         addAndMakeVisible (fader);
 
         if (! master)
@@ -48,6 +50,9 @@ struct MixerView::Strip : juce::Component
             button.setButtonText (master ? juce::String ("Limiter") : utf8 (labels[i]));
             button.setClickingTogglesState (true);
             button.setColour (juce::TextButton::buttonOnColourId, colour);
+            static const char* does[] = { "Przester: ostrzejszy, głośniejszy dźwięk", "Pogłos: jak w dużej sali",
+                                          "Echo: powtórzenia w rytm tempa", "Sidechain: ścisza się przy każdym kicku" };
+            button.setTooltip (utf8 (master ? "Limiter: pilnuje, żeby nic nie trzeszczało" : does[i]));
             button.setWantsKeyboardFocus (false);
             addAndMakeVisible (button);
         }

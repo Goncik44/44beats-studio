@@ -155,6 +155,15 @@ struct McpTests : juce::UnitTest
             }
         }
 
+        beginTest ("a plugin channel is reported by the plugin's name");
+        {
+            Rig r;
+            r.channels.setPlugin (4, std::make_shared<FakeInstrument>(), R"(<PLUGIN name="Surge XT"/>)", "Synth");
+            const auto project = juce::JSON::parse (r.call ("get_project"));
+            expectEquals (project["channels"][4]["plugin"].toString(), juce::String ("Surge XT"));
+            expectEquals (project["channels"][0]["plugin"].toString(), juce::String());
+        }
+
         beginTest ("sounds come from the library only");
         {
             Rig r;

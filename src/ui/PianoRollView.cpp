@@ -348,7 +348,10 @@ PianoRollView::PianoRollView (Engine& e) : engine (e), notes (e)
     {
         auto& button = tools[i];
         const auto type = (NoteType) i;
+        static const char* does[] = { "Zwykła nuta", "Slide: grający dźwięk prześlizguje się do tej wysokości",
+                                      "Dwa uderzenia w kroku", "Trzy uderzenia w kroku", "Cztery uderzenia w kroku" };
         button.setButtonText (utf8 (names[i]));
+        button.setTooltip (utf8 (does[i]));
         button.setClickingTogglesState (false);
         button.setColour (juce::TextButton::buttonOnColourId, colours::accent);
         button.setColour (juce::TextButton::textColourOnId, colours::background);
@@ -367,6 +370,7 @@ PianoRollView::PianoRollView (Engine& e) : engine (e), notes (e)
     tools[0].setToggleState (true, juce::dontSendNotification);
 
     close.setButtonText ("Zamknij");
+    close.setTooltip (utf8 ("Wróć do playlisty (F5)"));
     close.onClick = [this]
     {
         if (onClose != nullptr)

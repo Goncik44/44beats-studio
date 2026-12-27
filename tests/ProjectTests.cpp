@@ -367,6 +367,19 @@ struct ProjectActionsTests : juce::UnitTest
             expectEquals (quits, 1);
         }
 
+        beginTest ("an ending added to the typed name never replaces another project");
+        {
+            reset();
+            change();
+            const auto taken = folder.getChildFile ("somebody.44beats");
+            expect (taken.replaceWithText ("somebody's song"));
+            toSave = folder.getChildFile ("somebody");
+            actions.save();
+            expectEquals (taken.loadFileAsString(), juce::String ("somebody's song"));
+            expect (session.file() != taken && session.file().existsAsFile());
+            expect (session.file().getFileName().endsWith (".44beats"));
+        }
+
         beginTest ("when the save is given up or fails, nothing is thrown away");
         {
             reset();
@@ -668,6 +681,17 @@ struct MixerProjectTests : juce::UnitTest
             expect (! file.exists());
         }
 
+        beginTest ("a beat turned all the way down is not exported as silence");
+        {
+            Engine engine;
+            ChannelList channels (engine);
+            simple (engine, channels);
+            engine.setMasterVolume (0.0f);
+            const auto file = folder.getChildFile ("silent.wav");
+            expect (exportWav (engine, channels, file).failed());
+            expect (! file.exists());
+        }
+
         beginTest ("an export that fails leaves the old file as it was");
         {
             Engine engine;
@@ -875,6 +899,17 @@ struct PluginProjectTests : juce::UnitTest
             expect (holds (engine, channels[4]) == Holds::plugin);
             engine.setInstrument (channels[4].slot, nullptr);                   // as when it cannot be loaded
             expect (holds (engine, channels[4]) == Holds::missingPlugin);
+        }
+
+        beginTest ("the channels an export leaves out are named");
+        {
+            Engine engine;
+            ChannelList channels (engine);
+            expect (leftOutOfExport (engine, channels).isEmpty());
+            channels.setPlugin (4, std::make_shared<FakeInstrument>(), "description-A", "Synth");
+            expect (leftOutOfExport (engine, channels).isEmpty());
+            engine.setInstrument (channels[4].slot, nullptr);
+            expectEquals (leftOutOfExport (engine, channels).joinIntoString (","), channels[4].name);
         }
 
         beginTest ("a plugin that goes quiet for a while is not cut off in the export");

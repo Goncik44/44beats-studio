@@ -18,7 +18,7 @@ namespace
 
     /** Plays the engine from the start into the writer until it has been quiet for that long,
         keeping one second of the quiet. Returns the frames written, -1 on failure. */
-    juce::int64 render (Engine& engine, juce::AudioFormatWriter& writer, int quietToEnd)
+    juce::int64 render (Engine& engine, juce::AudioFormatWriter& writer, int quietToEnd, float& loudest)
     {
         juce::AudioBuffer<float> block (2, blockSize);
         juce::AudioBuffer<float> held (2, quietToEnd + blockSize);   // quiet that may turn out to be a pause
@@ -38,6 +38,7 @@ namespace
         while (ringing < longestRingOut && quiet < quietToEnd)
         {
             engine.process (block);
+            loudest = juce::jmax (loudest, block.getMagnitude (0, blockSize));
 
             if (engine.hasFinished())
             {
@@ -115,6 +116,7 @@ juce::Result exportWav (const Engine& live, const ChannelList& channels, const j
     // Written aside: the old file is given up only for a complete new one.
     const juce::TemporaryFile temporary (file);
     juce::int64 frames = -1;
+    float loudest = 0.0f;
 
     {
         std::unique_ptr<juce::OutputStream> stream = temporary.getFile().createOutputStream();
@@ -130,11 +132,14 @@ juce::Result exportWav (const Engine& live, const ChannelList& channels, const j
         if (writer == nullptr)
             return failed;
 
-        frames = render (*engine, *writer, plugins ? quietAfterPlugins : quietKept);
+        frames = render (*engine, *writer, plugins ? quietAfterPlugins : quietKept, loudest);
 
         if (frames < 0 || ! writer->flush())
             return failed;
     }
+
+    if (loudest < silence)
+        return juce::Result::fail (utf8 ("Plik byłby cichy: sprawdź wyciszone kanały i głośność w mikserze."));
 
     // Errors of the last write go unreported; a short file gives them away.
     if (temporary.getFile().getSize() < frames * 2 * bitsPerSample / 8

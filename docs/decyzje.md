@@ -160,3 +160,11 @@
 - Narzędzia: get_project, set_transport, set_notes, set_playlist, set_mixer, find_sounds, load_sound, export_wav. Dźwięki tylko z przeglądarki, eksport zawsze do nowego pliku w `Muzyka\44beats studio`.
 - Ruling: no tool removes channels, loads plugins, or opens/saves/starts projects - nothing of the user's can be lost but notes, mixer and playlist of the open project - cost if wrong: the user does those by hand.
 - Ruling: set_notes and set_playlist replace (there is no undo in the program yet) - cost if wrong: a pattern the user made by hand is overwritten when asked for a new one.
+
+## Szlif (2026-12-27)
+
+- Cofnij / przywróć (Ctrl+Z, Ctrl+Y, menu Plik): nuty, playlista, kanały z dźwiękami i wtyczkami, mikser, tempo; 100 kroków. Zapamiętywane po puszczeniu myszy. Ruling: settings inside a plugin window are not undone, and the shown pattern is not switched - cost if wrong: a plugin knob is turned back by hand.
+- Pomoc (F1 albo „?”), podpowiedzi po najechaniu (wcześniej w ogóle się nie pokazywały), wpisywanie tempa, „Wyczyść nuty” pod prawym przyciskiem na patternie, usuwanie dodanych folderów z wtyczkami.
+- Naprawione: przytrzymana Spacja przełączała Play w kółko; komunikaty zostawały na zawsze (teraz 15 s); szukanie nie znało wielkich polskich liter; puste wyniki bez słowa; eksport wyciszonego bitu udawał sukces; eksport milczał o brakującej wtyczce; dopisana końcówka mogła nadpisać inny plik; po nieudanym wyborze wtyczki otwierało się cudze okno; czytanie ustawień wtyczek przy każdym ruchu w mikserze; brak kursora czekania przy otwieraniu projektu z wtyczkami.
+- Nadal odłożone: nuta bez końca po zmianie karty dźwiękowej, próbka nuty skracająca tę samą z sekwencji, limit 200 MB przy zapisie, nuty poza widokiem piano rolla, powrót długości nuty do „cały dźwięk” (można cofnąć Ctrl+Z), ASIO, instalator (etap 8).
+

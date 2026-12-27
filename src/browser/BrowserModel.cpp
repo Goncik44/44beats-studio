@@ -1,4 +1,5 @@
 #include "BrowserModel.h"
+#include "FoldCase.h"
 #include <algorithm>
 
 BrowserModel::BrowserModel (juce::File settingsFile) : settings (std::move (settingsFile))
@@ -15,7 +16,7 @@ void BrowserModel::setIndex (SoundIndex newIndex)
 
 void BrowserModel::setSearch (const juce::String& text)
 {
-    words = juce::StringArray::fromTokens (text.toLowerCase(), " \t", {});
+    words = juce::StringArray::fromTokens (foldCase (text), " \t", {});
     words.removeEmptyStrings();
     rebuild();
 }

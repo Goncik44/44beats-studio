@@ -1,4 +1,5 @@
 #include "Mcp.h"
+#include "browser/FoldCase.h"
 #include "engine/SampleLoader.h"
 #include "ui/ChannelUse.h"
 #include "Text.h"
@@ -10,7 +11,7 @@ namespace
  "inputSchema":{"type":"object","properties":{}}},
 {"name":"set_transport","description":"Tempo (60-200 BPM), the pattern shown and played (1-8), pattern or song mode, and Play/Stop. Give only what should change.",
  "inputSchema":{"type":"object","properties":{"bpm":{"type":"number"},"pattern":{"type":"integer"},"mode":{"type":"string","enum":["pattern","song"]},"playing":{"type":"boolean"}}}},
-{"name":"set_notes","description":"Replaces ALL notes of one channel in one pattern (16 steps of a sixteenth each). pitch is semitones -12..12 from the sound's own pitch; length is in steps, 0 lets the whole sound play (right for drums; give plugin channels and 808s a length); type is normal, slide or roll2/roll3/roll4. An empty list clears the channel.",
+{"name":"set_notes","description":"Replaces ALL notes of one channel in one pattern (16 steps of a sixteenth each). pitch is semitones -12..12 from the sound's own pitch; length is in steps, 0 lets the whole sound play (right for drums; give plugin channels and 808s a length); type is normal, slide or roll2/roll3/roll4. An empty list clears the channel. The user can take any change back with Ctrl+Z.",
  "inputSchema":{"type":"object","properties":{"pattern":{"type":"integer"},"channel":{"type":["integer","string"],"description":"number or name from get_project"},"notes":{"type":"array","items":{"type":"object","properties":{"step":{"type":"integer"},"pitch":{"type":"integer"},"length":{"type":"integer"},"type":{"type":"string"}},"required":["step"]}}},"required":["pattern","channel","notes"]}},
 {"name":"set_playlist","description":"Replaces the whole playlist (the song). Each clip puts a pattern (1-8) on a track (1-5) at a bar (1-128).",
  "inputSchema":{"type":"object","properties":{"clips":{"type":"array","items":{"type":"object","properties":{"track":{"type":"integer"},"bar":{"type":"integer"},"pattern":{"type":"integer"}},"required":["track","bar","pattern"]}}},"required":["clips"]}},
@@ -103,7 +104,7 @@ namespace
             const auto use = holds (engine, strip);
             channels.add (object ({ { "number", i + 1 }, { "name", strip.name },
                                     { "sound", use == Holds::sound ? strip.sound.getFileName() : juce::String() },
-                                    { "plugin", use == Holds::plugin || use == Holds::missingPlugin },
+                                    { "plugin", use == Holds::plugin || use == Holds::missingPlugin ? pluginName (strip) : juce::String() },
                                     { "volume", juce::roundToInt (engine.getVolume (slot) * 100.0f) },
                                     { "muted", engine.isMuted (slot) },
                                     { "cut_itself", engine.getCutsItself (slot) },
@@ -259,7 +260,7 @@ namespace
 
     juce::String findSounds (const juce::var& args, McpHost& host)
     {
-        const auto words = juce::StringArray::fromTokens (args["query"].toString().toLowerCase(), true);
+        const auto words = juce::StringArray::fromTokens (foldCase (args["query"].toString()), true);
         juce::Array<juce::var> found;
 
         for (const auto& sound : host.sounds())

@@ -57,6 +57,10 @@ BrowserView::BrowserView (BrowserModel& m) : model (m)
             onAddFolder();
     };
 
+    search.setTooltip (utf8 ("Wpisz np. kick, 808, clap"));
+    favourites.setTooltip (utf8 ("Pokaż tylko dźwięki z gwiazdką"));
+    addFolder.setTooltip (utf8 ("Dodaj własny folder z dźwiękami (prawy klik na nim go usuwa)"));
+
     list.setModel (this);
     list.setRowHeight (rowHeight);
     list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
@@ -140,8 +144,12 @@ void BrowserView::updateCount()
 {
     const auto total = (int) model.files().size();
 
+    const bool nothing = total > 0 && model.rows().empty();
+
     count.setText (scanning   ? utf8 ("Szukam dźwięków...")
                    : total == 0 ? utf8 ("Brak dźwięków. Dodaj folder.")
+                   : nothing && search.getText().trim().isNotEmpty() ? utf8 ("Nic nie znaleziono.")
+                   : nothing && model.isFavouritesOnly() ? utf8 ("Brak ulubionych: kliknij gwiazdkę.")
                                 : utf8 ("Dźwięków: ") + juce::String (total),
                    juce::dontSendNotification);
 }

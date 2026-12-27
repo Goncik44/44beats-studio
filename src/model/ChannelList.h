@@ -32,6 +32,7 @@ public:
     void setPlugin (int index, std::shared_ptr<Instrument>, const juce::String& description, const juce::String& name);
     void reset();                                       // back to the five starting channels
     void replace (std::vector<ChannelStrip>);           // an opened project's channels, all empty
+    void restore (std::vector<ChannelStrip>);           // as they were (undo); what stays is left alone
     int indexOfSlot (int slot) const;                   // -1 when no channel uses it
 
 private:

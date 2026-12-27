@@ -1,4 +1,5 @@
 #include "SoundLibrary.h"
+#include "FoldCase.h"
 #include <algorithm>
 
 namespace
@@ -49,7 +50,7 @@ std::vector<SoundFile> scanSounds (const juce::Array<juce::File>& roots,
                                                             : label;
             const auto name = file.getFileNameWithoutExtension();
 
-            found.push_back ({ file, folder, name, (folder + "/" + name).toLowerCase(), root });
+            found.push_back ({ file, folder, name, foldCase (folder + "/" + name), root });
         }
     }
 

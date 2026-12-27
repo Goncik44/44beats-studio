@@ -1,4 +1,5 @@
 #include "ProjectActions.h"
+#include "Files.h"
 
 namespace
 {
@@ -105,10 +106,7 @@ void ProjectActions::saveAs (std::function<void (bool)> done)
 
         if (file != juce::File())
         {
-            if (! file.hasFileExtension (extension))       // added, not put in place of "v.2"
-                file = file.getSiblingFile (file.getFileName() + "." + extension);
-
-            written = write (file);
+            written = write (withEnding (file, extension));
         }
 
         if (done != nullptr)

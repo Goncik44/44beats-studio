@@ -16,6 +16,7 @@ public:
     MuteLight (Engine& e, const ChannelStrip& strip)
         : juce::Button (utf8 ("Wycisz ") + strip.name), engine (e), channel (strip.slot)
     {
+        setTooltip (utf8 ("Wycisz albo włącz: ") + strip.name);
         onClick = [this] { engine.setMuted (channel, ! engine.isMuted (channel)); repaint(); };
     }
 
@@ -35,7 +36,10 @@ private:
 class RackView::NameButton : public juce::Button
 {
 public:
-    NameButton (RackView& o, int i) : juce::Button (o.list[i].name), owner (o), index (i) {}
+    NameButton (RackView& o, int i) : juce::Button (o.list[i].name), owner (o), index (i)
+    {
+        setTooltip (utf8 ("Klik: piano roll. Prawy klik: więcej opcji."));
+    }
 
     void clicked (const juce::ModifierKeys& mods) override
     {
@@ -71,6 +75,7 @@ private:
 RackView::RackView (Engine& e, ChannelList& l) : engine (e), list (l)
 {
     addButton.setButtonText (utf8 ("+ Dodaj kanał"));
+    addButton.setTooltip (utf8 ("Nowy, pusty kanał (najwyżej 16)"));
     addButton.setWantsKeyboardFocus (false);
     addButton.onClick = [this]
     {
@@ -106,10 +111,10 @@ void RackView::rebuild()
         row.volume->setDoubleClickReturnValue (true, strip.defaultVolume);
         row.volume->setColour (juce::Slider::rotarySliderFillColourId, juce::Colour (strip.colour));
         row.volume->setColour (juce::Slider::rotarySliderOutlineColourId, colours::background);
-        row.volume->setTooltip (utf8 ("Głośność: ") + strip.name);
         row.volume->onValueChange = [this, slot, knob = row.volume.get()]
         {
             engine.setVolume (slot, (float) knob->getValue() / 100.0f);
+            nameVolume (*knob);
         };
 
         // Nothing here keeps the keyboard: a click passes it to the window, so Space means Play/Stop.
@@ -248,11 +253,19 @@ void RackView::showMenu (int index)
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
 }
 
+void RackView::nameVolume (juce::Slider& knob)
+{
+    knob.setTooltip (utf8 ("Głośność: ") + juce::String (juce::roundToInt (knob.getValue())) + "%");
+}
+
 void RackView::syncControls()
 {
     for (int i = 0; i < list.size() && i < (int) rows.size(); ++i)
-        rows[(size_t) i].volume->setValue (juce::roundToInt (engine.getVolume (list[i].slot) * 100.0f),
-                                           juce::dontSendNotification);
+    {
+        auto& knob = *rows[(size_t) i].volume;
+        knob.setValue (juce::roundToInt (engine.getVolume (list[i].slot) * 100.0f), juce::dontSendNotification);
+        nameVolume (knob);
+    }
 
     repaint();
 }

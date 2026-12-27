@@ -59,6 +59,7 @@ private:
 
     void timerCallback() override                            { refresh(); }
     void choose (int index);
+    static void nameVolume (juce::Slider&);                  // the knob says its value
     void showMenu (int index);
     int dropTarget (juce::Point<int>) const;                 // row a sound would land on, -1 for none
     void paintNotes (juce::Graphics&, int index, int step, juce::Rectangle<float> cell) const;
